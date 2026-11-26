@@ -147,16 +147,24 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
 
   static func handleOpenURL(url: URL, options: [UIApplication.OpenURLOptionsKey: Any]) -> Bool {
     var handled = false
+    // Only registered provider callbacks reach the IdP SDKs: Facebook uses the
+    // `fb<app-id>` scheme, Google the reversed client ID. Unrelated deep links
+    // must not be forwarded.
+    let scheme = url.scheme?.lowercased()
     // LINE fails the in-flight login for any URL that is not its own callback,
     // so unrelated deep links must not reach it.
-    if url.scheme?.hasPrefix("line3rdp.") == true {
+    if scheme?.hasPrefix("line3rdp.") == true {
       handled = LoginManager.shared.application(UIApplication.shared, open: url, options: options)
     }
 #if canImport(PingExternalIdPFacebook)
-    handled = FacebookHandler.handleOpenURL(UIApplication.shared, url: url, options: options) || handled
+    if scheme?.hasPrefix("fb") == true {
+      handled = FacebookHandler.handleOpenURL(UIApplication.shared, url: url, options: options) || handled
+    }
 #endif
 #if canImport(PingExternalIdPGoogle)
-    handled = GoogleHandler.handleOpenURL(UIApplication.shared, url: url, options: options) || handled
+    if scheme?.hasPrefix("com.googleusercontent.apps.") == true {
+      handled = GoogleHandler.handleOpenURL(UIApplication.shared, url: url, options: options) || handled
+    }
 #endif
     return handled
   }
