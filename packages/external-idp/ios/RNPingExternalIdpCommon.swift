@@ -543,6 +543,11 @@ public class RNPingExternalIdpCommon: NSObject {
   static func mapIdpError(_ error: IdpExceptions) -> GenericError {
     switch error {
     case .idpCanceledException:
+      // TODO-PARITY (SDKS-5629): unreachable on iOS Journey
+      // flows. The native IdpCallback.authorize wraps every handler error as
+      // .illegalStateException, so user cancellation from any provider surfaces as
+      // EXTERNAL_IDP_AUTHORIZE_ERROR. Android propagates IdpCanceledException,
+      // which maps to EXTERNAL_IDP_CANCELLED.
       return GenericError(
         type: .authError,
         error: ExternalIdpErrorCode.cancelled.rawValue,

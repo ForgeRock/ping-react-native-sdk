@@ -388,7 +388,12 @@ Google handler uses `id_token`).
 `continueUrl`. `redirectUri` is the value the Journey callback supplies,
 except when a non-empty `redirectUri` was configured in
 `createExternalIdpClient`: your handler then receives the configured value,
-so the provider login can return to the app's registered scheme. The handler
+so the provider login can return to the app's registered scheme. The original
+server-supplied value is not exposed to the handler. If a browser-based
+custom provider must keep the server's `redirectUri` (for example, an
+OAuth client registered with an HTTPS callback) while built-in providers such as
+Apple need the app scheme, create a second client without `redirectUri` and use it
+for that provider's callbacks. The handler
 returns `IdpResult(token, additionalParameters)`;
 the token is submitted back to the server by the callback itself. Everything
 placed in `additionalParameters` is server-visible: the entries are replayed
@@ -630,7 +635,7 @@ try {
 Stable error codes:
 
 - `EXTERNAL_IDP_AUTHORIZE_ERROR`
-- `EXTERNAL_IDP_CANCELLED`
+- `EXTERNAL_IDP_CANCELLED` (Android; on iOS, Journey flows never emit it because user cancellation from any provider surfaces as `EXTERNAL_IDP_AUTHORIZE_ERROR`)
 - `EXTERNAL_IDP_UNSUPPORTED_PROVIDER`
 - `EXTERNAL_IDP_CALLBACK_NOT_FOUND`
 - `EXTERNAL_IDP_CONFIG_ERROR`
