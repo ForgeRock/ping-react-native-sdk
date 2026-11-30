@@ -174,11 +174,10 @@ public class RNPingBindingCommon: NSObject {
       case .success:
         handlers.resolve(createJourneyResultPayload(type: "success"))
       case .failure(let error):
-        let code = resolveBindingErrorCode(error, defaultCode: .bindError)
-        handlers.reject(
-          GenericError(type: .bindingError, error: code.rawValue, message: error.localizedDescription),
-          underlying: error as NSError
-        )
+        let rejection = makeRejection(for: error, defaultCode: .bindError) {
+          resolvedLogger?.w($0, error: nil)
+        }
+        handlers.reject(rejection.error, underlying: rejection.underlying)
       }
     }
   }
@@ -268,11 +267,10 @@ public class RNPingBindingCommon: NSObject {
       case .success:
         handlers.resolve(createJourneyResultPayload(type: "success"))
       case .failure(let error):
-        let code = resolveBindingErrorCode(error, defaultCode: .signError)
-        handlers.reject(
-          GenericError(type: .bindingError, error: code.rawValue, message: error.localizedDescription),
-          underlying: error as NSError
-        )
+        let rejection = makeRejection(for: error, defaultCode: .signError) {
+          resolvedLogger?.w($0, error: nil)
+        }
+        handlers.reject(rejection.error, underlying: rejection.underlying)
       }
     }
   }

@@ -30,18 +30,26 @@ import java.security.MessageDigest
  * @param message Human-readable error description.
  * @param type The error category; defaults to [ErrorType.BINDING_ERROR].
  * @param throwable Optional underlying exception to attach.
+ * @param extras Key/value pairs placed at the top level of the rejection userInfo (used for the
+ *   `clientError` of a failed bind or sign).
  */
 internal fun rejectWithError(
   promise: Promise,
   code: String,
   message: String,
   type: ErrorType = ErrorType.BINDING_ERROR,
-  throwable: Throwable? = null
+  throwable: Throwable? = null,
+  extras: Map<String, String> = emptyMap()
 ) {
   val mapped = throwable?.let { mapThrowableToGenericError(it, code) }
   val resolvedType = if (type == ErrorType.BINDING_ERROR) mapped?.type ?: type else type
   val resolvedMessage = message.ifBlank { mapped?.message ?: "Unknown error" }
-  val error = GenericError(type = resolvedType, error = code, message = resolvedMessage)
+  val error = GenericError(
+    type = resolvedType,
+    error = code,
+    message = resolvedMessage,
+    extras = extras
+  )
   try {
     promise.reject(error, throwable)
   } catch (_: Throwable) {

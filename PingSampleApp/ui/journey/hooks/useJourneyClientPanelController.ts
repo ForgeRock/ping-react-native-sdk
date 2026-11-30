@@ -1073,12 +1073,7 @@ export function useJourneyClientPanelController(
       await runner.runIntegrations(form);
     } catch (runError) {
       appendDebug('Integration failed; submitting to let server route', {
-        error:
-          runError instanceof PingError
-            ? `[${runError.code}] ${runError.message}`
-            : runError instanceof Error
-              ? runError.message
-              : String(runError),
+        error: formatError(runError),
       });
     }
 

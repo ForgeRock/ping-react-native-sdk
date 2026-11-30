@@ -136,8 +136,13 @@ object RNPingBindingCommon {
       }.fold(
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
+          // The native bind records the client error on the callback before returning the failure.
+          val extras = BindingClientErrorMapper.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(it, null)
+          }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_BIND_ERROR),
-            error.localizedMessage ?: "Journey device binding callback execution failed.", throwable = error)
+            error.localizedMessage ?: "Journey device binding callback execution failed.",
+            throwable = error, extras = extras)
         }
       )
     }
@@ -188,8 +193,13 @@ object RNPingBindingCommon {
       }.fold(
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
+          // The native sign records the client error on the callback before returning the failure.
+          val extras = BindingClientErrorMapper.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(it, null)
+          }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_SIGN_ERROR),
-            error.localizedMessage ?: "Journey device signing callback execution failed.", throwable = error)
+            error.localizedMessage ?: "Journey device signing callback execution failed.",
+            throwable = error, extras = extras)
         }
       )
     }

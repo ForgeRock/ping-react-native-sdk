@@ -6,6 +6,7 @@
  */
 package com.pingidentity.rnbinding
 
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.biometric.BiometricPrompt
 import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
@@ -19,13 +20,26 @@ import com.facebook.soloader.nativeloader.SystemDelegate
 import com.pingidentity.device.binding.UserKey
 import com.pingidentity.device.binding.UserKeysStorage
 import com.pingidentity.device.binding.authenticator.DeviceBindingAuthenticationType
+import com.pingidentity.device.binding.authenticator.exception.AbortException
 import com.pingidentity.device.binding.authenticator.exception.BiometricAuthenticationException
+import com.pingidentity.device.binding.authenticator.exception.DeviceNotRegisteredException
+import com.pingidentity.device.binding.authenticator.exception.DeviceNotSupportedException
+import com.pingidentity.device.binding.authenticator.exception.InvalidClaimException
+import com.pingidentity.device.binding.authenticator.exception.InvalidCredentialException
+import com.pingidentity.device.binding.journey.DeviceBindingCallback
+import com.pingidentity.device.binding.journey.DeviceSigningVerifierCallback
+import com.pingidentity.device.binding.journey.toClientError
+import com.pingidentity.rncore.CoreRuntime
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -66,6 +80,7 @@ class RNPingBindingTest {
   @After
   fun tearDown() {
     RNPingBindingCommon.foregroundActivityProvider = { true }
+    CoreRuntime.journeyCallbackResolver = null
     Dispatchers.resetMain()
   }
 
@@ -315,6 +330,404 @@ class RNPingBindingTest {
 
     assertTrue(promise.await(timeoutMs = 5_000))
     assertEquals(BindingErrorCodes.BINDING_UI_UNAVAILABLE, promise.rejectedCode)
+  }
+
+  // MARK: - clientError extras
+
+  /**
+   * Builds a [TimeoutCancellationException] the way the native signing timeout does.
+   */
+  private fun timeoutException(): TimeoutCancellationException = runBlocking {
+    try {
+      withTimeout(1) { delay(10_000) }
+      error("withTimeout did not time out")
+    } catch (e: TimeoutCancellationException) {
+      e
+    }
+  }
+
+  /**
+   * Runs signForJourney against a mocked native callback whose sign fails with [error] and
+   * whose recorded client error is [nativeClientError], and returns the settled promise.
+   */
+  private fun rejectSign(error: Throwable, nativeClientError: String): TestPromise {
+    val callback = mockk<DeviceSigningVerifierCallback>()
+    coEvery { callback.sign(any()) } returns Result.failure(error)
+    every { callback.clientError } returns nativeClientError
+    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.signForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), promise)
+
+    assertTrue(promise.await(timeoutMs = 5_000))
+    return promise
+  }
+
+  /**
+   * Runs bindForJourney against a mocked native callback whose bind fails with [error] and
+   * whose recorded client error is [nativeClientError], and returns the settled promise.
+   */
+  private fun rejectBind(error: Throwable, nativeClientError: String): TestPromise {
+    val callback = mockk<DeviceBindingCallback>()
+    coEvery { callback.bind(any()) } returns Result.failure(error)
+    every { callback.clientError } returns nativeClientError
+    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.bindForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), promise)
+
+    assertTrue(promise.await(timeoutMs = 5_000))
+    return promise
+  }
+
+  private fun assertSignRejection(
+    error: Throwable,
+    nativeClientError: String,
+    expectedCode: String
+  ) {
+    val promise = rejectSign(error, nativeClientError)
+    assertEquals(expectedCode, promise.rejectedCode)
+    assertEquals(nativeClientError, promise.rejectedUserInfo?.getString("clientError"))
+  }
+
+  private fun assertBindRejection(
+    error: Throwable,
+    nativeClientError: String,
+    expectedCode: String
+  ) {
+    val promise = rejectBind(error, nativeClientError)
+    assertEquals(expectedCode, promise.rejectedCode)
+    assertEquals(nativeClientError, promise.rejectedUserInfo?.getString("clientError"))
+  }
+
+  private fun assertNoClientError(promise: TestPromise) {
+    assertFalse(promise.rejectedUserInfo?.hasKey("clientError") == true)
+  }
+
+  /**
+   * A user-aborted sign carries Abort and keeps the cancelled code.
+   */
+  @Test
+  fun signForJourneyAbortCarriesAbortClientError() {
+    assertSignRejection(AbortException(), "Abort", BindingErrorCodes.BINDING_CANCELLED)
+  }
+
+  /**
+   * A dismissed biometric prompt carries Abort and keeps the cancelled code.
+   */
+  @Test
+  fun signForJourneyBiometricCancelCarriesAbortClientError() {
+    assertSignRejection(
+      BiometricAuthenticationException(BiometricPrompt.ERROR_USER_CANCELED, "Cancelled"),
+      "Abort",
+      BindingErrorCodes.BINDING_CANCELLED
+    )
+  }
+
+  /**
+   * A biometric lockout carries Abort while the bridge code stays AUTH_FAILED.
+   */
+  @Test
+  fun signForJourneyBiometricLockoutCarriesAbortClientError() {
+    assertSignRejection(
+      BiometricAuthenticationException(BiometricPrompt.ERROR_LOCKOUT, "Too many attempts"),
+      "Abort",
+      BindingErrorCodes.BINDING_AUTH_FAILED
+    )
+  }
+
+  /**
+   * A wrong PIN with no retries left carries Abort while the bridge code stays AUTH_FAILED.
+   */
+  @Test
+  fun signForJourneyInvalidCredentialCarriesAbortClientError() {
+    assertSignRejection(
+      InvalidCredentialException(),
+      "Abort",
+      BindingErrorCodes.BINDING_AUTH_FAILED
+    )
+  }
+
+  /**
+   * A missing local key carries ClientNotRegistered and keeps the not-registered code.
+   */
+  @Test
+  fun signForJourneyNotRegisteredCarriesClientNotRegistered() {
+    assertSignRejection(
+      DeviceNotRegisteredException(),
+      "ClientNotRegistered",
+      BindingErrorCodes.BINDING_NOT_REGISTERED
+    )
+  }
+
+  /**
+   * A reserved claim name carries Abort while the bridge code stays INVALID_CONFIG.
+   */
+  @Test
+  fun signForJourneyInvalidClaimCarriesAbortClientError() {
+    assertSignRejection(
+      InvalidClaimException(),
+      "Abort",
+      BindingErrorCodes.BINDING_INVALID_CONFIG
+    )
+  }
+
+  /**
+   * A native signing timeout carries Timeout while the bridge code falls back to SIGN_ERROR.
+   */
+  @Test
+  fun signForJourneyTimeoutCarriesTimeoutClientError() {
+    assertSignRejection(
+      timeoutException(),
+      "Timeout",
+      BindingErrorCodes.BINDING_SIGN_ERROR
+    )
+  }
+
+  /**
+   * An unclassified failure carries Abort while the bridge code stays SIGN_ERROR.
+   */
+  @Test
+  fun signForJourneyUnclassifiedFailureCarriesAbortClientError() {
+    assertSignRejection(
+      RuntimeException("Key selection cancelled"),
+      "Abort",
+      BindingErrorCodes.BINDING_SIGN_ERROR
+    )
+  }
+
+  /**
+   * An invalidated key carries Abort while the bridge code stays KEY_INVALIDATED.
+   */
+  @Test
+  fun signForJourneyKeyInvalidatedCarriesAbortClientError() {
+    assertSignRejection(
+      KeyPermanentlyInvalidatedException("Key permanently invalidated"),
+      "Abort",
+      BindingErrorCodes.BINDING_KEY_INVALIDATED
+    )
+  }
+
+  /**
+   * A user-aborted bind carries Abort and keeps the cancelled code.
+   */
+  @Test
+  fun bindForJourneyAbortCarriesAbortClientError() {
+    assertBindRejection(AbortException(), "Abort", BindingErrorCodes.BINDING_CANCELLED)
+  }
+
+  /**
+   * An unsupported device carries Unsupported and keeps the unsupported-device code.
+   */
+  @Test
+  fun bindForJourneyUnsupportedDeviceCarriesUnsupportedClientError() {
+    assertBindRejection(
+      DeviceNotSupportedException(),
+      "Unsupported",
+      BindingErrorCodes.BINDING_UNSUPPORTED_DEVICE
+    )
+  }
+
+  /**
+   * A missing registration carries ClientNotRegistered and keeps the not-registered code.
+   */
+  @Test
+  fun bindForJourneyNotRegisteredCarriesClientNotRegistered() {
+    assertBindRejection(
+      DeviceNotRegisteredException(),
+      "ClientNotRegistered",
+      BindingErrorCodes.BINDING_NOT_REGISTERED
+    )
+  }
+
+  /**
+   * A native bind timeout carries Timeout while the bridge code falls back to BIND_ERROR.
+   */
+  @Test
+  fun bindForJourneyTimeoutCarriesTimeoutClientError() {
+    assertBindRejection(
+      timeoutException(),
+      "Timeout",
+      BindingErrorCodes.BINDING_BIND_ERROR
+    )
+  }
+
+  /**
+   * A blank recorded client error is dropped from the rejection and the code is unchanged.
+   */
+  @Test
+  fun signForJourneyOmitsClientErrorWhenNativeValueIsBlank() {
+    listOf("", "   ").forEach { blank ->
+      val promise = rejectSign(AbortException(), blank)
+
+      assertEquals(BindingErrorCodes.BINDING_CANCELLED, promise.rejectedCode)
+      assertNoClientError(promise)
+    }
+  }
+
+  /**
+   * A blank recorded client error is dropped from a bind rejection.
+   */
+  @Test
+  fun bindForJourneyOmitsClientErrorWhenNativeValueIsBlank() {
+    val promise = rejectBind(AbortException(), "")
+
+    assertEquals(BindingErrorCodes.BINDING_CANCELLED, promise.rejectedCode)
+    assertNoClientError(promise)
+  }
+
+  /**
+   * Rejections raised before native signing starts carry no clientError.
+   */
+  @Test
+  fun signForJourneyPreSignRejectionsCarryNoClientError() {
+    val blankId = TestPromise()
+    RNPingBindingCommon.signForJourney("", JavaOnlyMap(), JavaOnlyMap(), blankId)
+    assertTrue(blankId.await())
+    assertEquals(BindingErrorCodes.BINDING_CALLBACK_NOT_FOUND, blankId.rejectedCode)
+    assertNoClientError(blankId)
+
+    RNPingBindingCommon.foregroundActivityProvider = { false }
+    val noActivity = TestPromise()
+    RNPingBindingCommon.signForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), noActivity)
+    assertTrue(noActivity.await(timeoutMs = 5_000))
+    assertEquals(BindingErrorCodes.BINDING_UI_UNAVAILABLE, noActivity.rejectedCode)
+    assertNoClientError(noActivity)
+  }
+
+  /**
+   * Rejections raised before native binding starts carry no clientError.
+   */
+  @Test
+  fun bindForJourneyPreBindRejectionsCarryNoClientError() {
+    val blankId = TestPromise()
+    RNPingBindingCommon.bindForJourney("", JavaOnlyMap(), JavaOnlyMap(), blankId)
+    assertTrue(blankId.await())
+    assertEquals(BindingErrorCodes.BINDING_CALLBACK_NOT_FOUND, blankId.rejectedCode)
+    assertNoClientError(blankId)
+
+    RNPingBindingCommon.foregroundActivityProvider = { false }
+    val noActivity = TestPromise()
+    RNPingBindingCommon.bindForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), noActivity)
+    assertTrue(noActivity.await(timeoutMs = 5_000))
+    assertEquals(BindingErrorCodes.BINDING_UI_UNAVAILABLE, noActivity.rejectedCode)
+    assertNoClientError(noActivity)
+  }
+
+  /**
+   * A journey with no matching signing callback rejects with CALLBACK_NOT_FOUND and no clientError.
+   */
+  @Test
+  fun signForJourneyCallbackNotFoundCarriesNoClientError() {
+    listOf<(String) -> List<Any>?>({ null }, { emptyList() }).forEach { resolver ->
+      CoreRuntime.journeyCallbackResolver = { journeyId -> resolver(journeyId) }
+      val promise = TestPromise()
+
+      RNPingBindingCommon.signForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), promise)
+
+      assertTrue(promise.await(timeoutMs = 5_000))
+      assertEquals(BindingErrorCodes.BINDING_CALLBACK_NOT_FOUND, promise.rejectedCode)
+      assertNoClientError(promise)
+    }
+  }
+
+  /**
+   * A journey with no matching binding callback rejects with CALLBACK_NOT_FOUND and no clientError.
+   */
+  @Test
+  fun bindForJourneyCallbackNotFoundCarriesNoClientError() {
+    CoreRuntime.journeyCallbackResolver = { null }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.bindForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), promise)
+
+    assertTrue(promise.await(timeoutMs = 5_000))
+    assertEquals(BindingErrorCodes.BINDING_CALLBACK_NOT_FOUND, promise.rejectedCode)
+    assertNoClientError(promise)
+  }
+
+  /**
+   * A successful sign resolves without rejecting.
+   */
+  @Test
+  fun signForJourneySuccessResolvesWithoutRejection() {
+    val callback = mockk<DeviceSigningVerifierCallback>()
+    coEvery { callback.sign(any()) } returns Result.success("jws")
+    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.signForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), promise)
+
+    assertTrue(promise.await(timeoutMs = 5_000))
+    assertNotNull(promise.resolvedValue)
+    assertNull(promise.rejectedCode)
+  }
+
+  /**
+   * The extras mapper forwards a non-blank value under the clientError key.
+   */
+  @Test
+  fun clientErrorMapperForwardsNonBlankValue() {
+    var warned = false
+
+    val extras = BindingClientErrorMapper.extras("Timeout") { warned = true }
+
+    assertEquals(mapOf("clientError" to "Timeout"), extras)
+    assertFalse(warned)
+  }
+
+  /**
+   * The extras mapper returns nothing and warns once for null or blank values.
+   */
+  @Test
+  fun clientErrorMapperDropsMissingValueAndWarns() {
+    listOf(null, "", "   ").forEach { missing ->
+      val warnings = mutableListOf<String>()
+
+      val extras = BindingClientErrorMapper.extras(missing) { warnings.add(it) }
+
+      assertTrue(extras.isEmpty())
+      assertEquals(1, warnings.size)
+    }
+  }
+
+  /**
+   * When the structured reject throws, the rejection falls back to the plain reject.
+   */
+  @Test
+  fun rejectWithErrorFallsBackToPlainRejectWhenStructuredRejectThrows() {
+    val promise = mockk<Promise>(relaxed = true)
+    every { promise.reject(any(), any(), any(), any()) } throws
+      IllegalStateException("registry unavailable")
+
+    rejectWithError(
+      promise,
+      BindingErrorCodes.BINDING_SIGN_ERROR,
+      "sign failed",
+      extras = mapOf("clientError" to "Abort")
+    )
+
+    verify {
+      promise.reject(BindingErrorCodes.BINDING_SIGN_ERROR, "sign failed", null as Throwable?)
+    }
+  }
+
+  /**
+   * Guards the native client error strings the bridge forwards: if the native SDK renames a
+   * value, the documented mapping no longer holds.
+   */
+  @Test
+  fun nativeClientErrorStringsMatchTheDocumentedValues() {
+    assertEquals("Abort", toClientError(AbortException()))
+    assertEquals("Abort", toClientError(InvalidClaimException()))
+    assertEquals("Abort", toClientError(InvalidCredentialException()))
+    assertEquals(
+      "Abort",
+      toClientError(BiometricAuthenticationException(BiometricPrompt.ERROR_LOCKOUT, "Lockout"))
+    )
+    assertEquals("ClientNotRegistered", toClientError(DeviceNotRegisteredException()))
+    assertEquals("Unsupported", toClientError(DeviceNotSupportedException()))
+    assertEquals("Timeout", toClientError(timeoutException()))
   }
 
   // MARK: - PIN collector bridge
@@ -933,6 +1346,8 @@ class RNPingBindingTest {
       private set
     var rejectedThrowable: Throwable? = null
       private set
+    var rejectedUserInfo: WritableMap? = null
+      private set
 
     fun await(timeoutMs: Long = 2_000): Boolean {
       return latch.await(timeoutMs, TimeUnit.MILLISECONDS)
@@ -969,23 +1384,27 @@ class RNPingBindingTest {
 
     override fun reject(throwable: Throwable, userInfo: WritableMap) {
       rejectedThrowable = throwable
+      rejectedUserInfo = userInfo
       latch.countDown()
     }
 
     override fun reject(code: String, userInfo: WritableMap) {
       rejectedCode = code
+      rejectedUserInfo = userInfo
       latch.countDown()
     }
 
     override fun reject(code: String, throwable: Throwable?, userInfo: WritableMap) {
       rejectedCode = code
       rejectedThrowable = throwable
+      rejectedUserInfo = userInfo
       latch.countDown()
     }
 
     override fun reject(code: String, message: String?, userInfo: WritableMap) {
       rejectedCode = code
       rejectedMessage = message
+      rejectedUserInfo = userInfo
       latch.countDown()
     }
 
@@ -998,6 +1417,7 @@ class RNPingBindingTest {
       rejectedCode = code
       rejectedMessage = message
       rejectedThrowable = throwable
+      rejectedUserInfo = userInfo
       latch.countDown()
     }
 

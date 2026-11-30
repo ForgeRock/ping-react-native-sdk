@@ -8,9 +8,14 @@ import { PingError } from '@ping-identity/rn-types';
 
 export function formatError(error: unknown): string {
   if (error instanceof PingError) {
-    return error.message === error.code
-      ? `[${error.code}]`
-      : `[${error.code}] ${error.message}`;
+    const base =
+      error.message === error.code
+        ? `[${error.code}]`
+        : `[${error.code}] ${error.message}`;
+    const clientError = (error as { clientError?: unknown }).clientError;
+    return typeof clientError === 'string' && clientError.length > 0
+      ? `${base} (clientError: ${clientError})`
+      : base;
   }
   if (error instanceof Error) {
     return error.message;

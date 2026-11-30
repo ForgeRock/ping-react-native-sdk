@@ -75,6 +75,10 @@ if (node.type === 'ContinueNode') {
 }
 ```
 
+`bindForJourney` and `signForJourney` reject when the ceremony fails. See
+[When signing fails](#when-signing-fails) for how to catch the rejection and still submit the node
+so the server can route on the failure.
+
 ### Logging integration (optional)
 
 ```ts
@@ -120,6 +124,9 @@ if (form.canSubmit) {
   await actions.next(form.input);
 }
 ```
+
+A rejected `bindForJourney` or `signForJourney` call is not always a reason to stop the flow. See
+[When signing fails](#when-signing-fails) before deciding whether to submit.
 
 ## Custom UI collectors
 
@@ -217,6 +224,8 @@ call `deleteKey` to clean up the local key.
 `deleteKey` rejects with `BINDING_KEY_DELETE_ERROR` if the specified key is not found.
 
 ```ts
+import { BindingError, deleteKey, getAllKeys } from '@ping-identity/rn-binding';
+
 try {
   const keys = await getAllKeys();
   if (keys.length > 0) {
@@ -317,6 +326,7 @@ await binding.signForJourney(journey, {
 
 ```ts
 import {
+  BindingError,
   createBindingClient,
   getAllKeys,
   deleteKey,
@@ -324,6 +334,7 @@ import {
 } from '@ping-identity/rn-binding';
 import type {
   BindingClient,
+  BindingClientErrorName,
   BindingConfig,
   BindingJourneyBindOptions,
   BindingJourneySignOptions,
@@ -345,6 +356,20 @@ interface BindingClient {
     options?: BindingJourneySignOptions,
   ): Promise<BindingJourneyResult>;
 }
+
+// Thrown by every rejected call
+class BindingError extends PingError {
+  code: string; // See "Errors"
+  // Set for bind and sign failures that reached native execution, otherwise undefined
+  clientError?: BindingClientErrorName;
+}
+
+type BindingClientErrorName =
+  | 'Abort'
+  | 'Timeout'
+  | 'Unsupported'
+  | 'ClientNotRegistered'
+  | (string & {});
 
 // Key management utilities (no client instance required)
 function getAllKeys(): Promise<UserKeyOption[]>;
@@ -446,6 +471,7 @@ Stable error codes:
 | `BINDING_UI_UNAVAILABLE`     | No foreground Activity (Android) or UIWindowScene (iOS) available.                                                                                                             |
 | `BINDING_CALLBACK_NOT_FOUND` | No matching Journey callback found for the given journey id and index.                                                                                                         |
 | `BINDING_INVALID_CONFIG`     | Reserved claim names were used in `claims`, or another configuration error.                                                                                                    |
+| `BINDING_KEY_READ_ERROR`     | `getAllKeys` could not read the locally stored keys.                                                                                                                           |
 | `BINDING_KEY_DELETE_ERROR`   | `deleteKey` could not find the specified key in local storage.                                                                                                                 |
 
 ### Handling key invalidation
@@ -471,6 +497,47 @@ try {
   }
 }
 ```
+
+### When signing fails
+
+When a bind or sign ceremony fails after the native SDK has started it, the SDK records a
+`clientError` on the callback (`Abort`, `Timeout`, `Unsupported`, or `ClientNotRegistered`) and
+sends it to the server with the callback on the next `journey.next(...)`, so the AM tree can route
+on it. The same value is exp osed to your app as `BindingError.clientError`. It is the
+server-parity value and can intentionally disagree with `code`, the bridge-local classification.
+
+- `clientError === undefined` means the failure happened before the native ceremony started
+  (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`). Rethrow those instead of submitting.
+- To submit a failed ceremony and let the server route on the failure, call `journey.next({})`
+  after catching; to stop the flow instead, rethrow.
+
+```ts
+try {
+  await binding.signForJourney(journey, { index: 0 });
+} catch (err) {
+  if (!(err instanceof BindingError) || err.clientError === undefined) {
+    throw err;
+  }
+  // Optional: stop the flow on a user cancel instead of letting the server route.
+  // if (err.code === 'BINDING_CANCELLED') throw err;
+}
+// The callback now carries the clientError for the server.
+return journey.next({});
+```
+
+Check `clientError`, not `code`, to interpret a failure: `code` can differ between iOS and Android
+for the same user action. `bindForJourney` rejections carry `clientError` the same way. Do not
+retry `signForJourney` on the same node and then call `next` after a successful retry: a previously
+stored `clientError` is not cleared on success.
+
+Possible `clientError` values by failure:
+
+| Failure                          | `clientError`         |
+| -------------------------------- | --------------------- |
+| User dismissed a prompt          | `Abort`               |
+| Signing timed out                | `Timeout`             |
+| Device or biometrics unsupported | `Unsupported`         |
+| No key registered on the device  | `ClientNotRegistered` |
 
 ## Platform notes
 
