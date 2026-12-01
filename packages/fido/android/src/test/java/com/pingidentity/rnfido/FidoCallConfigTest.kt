@@ -143,6 +143,24 @@ class FidoCallConfigTest {
   }
 
   /**
+   * Ensures an explicit false authentication preference matches the native default without
+   * producing an unsupported-option warning.
+   */
+  @Test
+  fun falseAuthenticationPreferenceDoesNotWarn() {
+    val captured = loggerWarnings()
+
+    val result = resolve(
+      config("loggerId" to "logger-1", "preferImmediatelyAvailableCredentials" to false),
+      FidoCallConfig.Ceremony.AUTHENTICATION
+    )
+
+    assertEquals(false, result.preferImmediatelyAvailableCredentials)
+    assertTrue(captured.isEmpty())
+    assertTrue(fallbackWarnings().isEmpty())
+  }
+
+  /**
    * Ensures the unsupported authentication preference falls back to the platform log when
    * no logger resolves.
    */

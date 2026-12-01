@@ -32,7 +32,8 @@ internal class FidoCredentialManagerSignInCustomizer(
    * @param original Option built by the native FIDO client.
    * @return An option with the spec applied, or [original] when nothing is set or a value is invalid.
    * @throws IllegalArgumentException when the original `requestJson` is not a JSON object, which
-   *   cannot occur for options built by the native SDK from its own JSON input.
+   *   cannot occur for options built by the native SDK from its own JSON input, or when a non-empty
+   *   `allowedProviders` list contains no valid component names.
    */
   fun customize(original: GetPublicKeyCredentialOption): GetPublicKeyCredentialOption {
     if (spec == FidoCredentialManagerSignInSpec()) {
@@ -52,7 +53,7 @@ internal class FidoCredentialManagerSignInCustomizer(
   }
 
   private fun parseProviders(flattened: List<String>): Set<ComponentName> {
-    return flattened.mapIndexedNotNull { index, name ->
+    val providers = flattened.mapIndexedNotNull { index, name ->
       ComponentName.unflattenFromString(name)
         ?: run {
           warn(
@@ -62,5 +63,11 @@ internal class FidoCredentialManagerSignInCustomizer(
           null
         }
     }.toSet()
+    if (flattened.isNotEmpty() && providers.isEmpty()) {
+      throw IllegalArgumentException(
+        "FIDO sign-in option 'allowedProviders' must contain at least one valid component name when non-empty"
+      )
+    }
+    return providers
   }
 }

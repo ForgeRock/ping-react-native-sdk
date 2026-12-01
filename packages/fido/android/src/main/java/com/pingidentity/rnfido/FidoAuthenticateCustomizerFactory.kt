@@ -61,10 +61,9 @@ internal class FidoAuthenticateCustomizerFactory(
         }
       }
     }
-    // TODO: once the consumed native release exposes
-    // FidoAuthenticateCustomizer.onGetCredentialRequest, apply
-    // callConfig.preferImmediatelyAvailableCredentials there and remove the unsupported-option
-    // warning in FidoCallConfig.authenticationPreference. 
+    // TODO: native 2.3.0 adds FidoAuthenticateCustomizer.onGetCredentialRequest. When bumping
+    // to that release, apply callConfig.preferImmediatelyAvailableCredentials through it and
+    // remove the unsupported-option warning in FidoCallConfig.authenticationPreference.
     // TODO-PARITY (SDKS-5624): iOS applies this option to
     // authentication only, while Android 2.2.0 applies it to registration only.
     return {

@@ -30,7 +30,6 @@ that is not applied is logged as a warning. Supplying both blocks is allowed.
 The client-level `android.useFido2ApiClient` flag is deprecated in favor of the
 per-call flag and remains supported.
 
-The `FidoClientConfig` type remains exported for compatibility with its
-original 1.1.0 shape (`loggerId`, `useFido2Client`). It is deprecated: it
-describes an internal native payload and no public function accepts or returns
-it.
+The `FidoClientConfig` type remains exported with its existing `loggerId` and
+`useFido2ApiClient` fields. It is deprecated: it describes an internal native
+payload and no public function accepts or returns it.

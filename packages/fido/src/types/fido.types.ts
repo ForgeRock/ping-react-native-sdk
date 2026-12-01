@@ -673,7 +673,7 @@ export type FidoClientConfig = {
    * - `true`: Force Google Play Services FIDO2 APIs.
    * - `false`: Force Android Credential Manager APIs.
    */
-  useFido2Client?: boolean;
+  useFido2ApiClient?: boolean;
 };
 
 /**

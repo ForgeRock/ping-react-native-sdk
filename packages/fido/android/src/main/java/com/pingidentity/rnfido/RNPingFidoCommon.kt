@@ -264,7 +264,7 @@ object RNPingFidoCommon {
         return@launchBridge
       }
       // Each call builds a fresh client, so thread the parsed config through to
-      // the operation as well; per-call options (useFido2Client) are applied by
+      // the operation as well; per-call options (useFido2ApiClient) are applied by
       // the operation itself, not at client construction.
       val callConfig = parseCallConfig(config, ceremony)
       val client = createFidoClient(callConfig)

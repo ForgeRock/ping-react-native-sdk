@@ -11,8 +11,8 @@ package com.pingidentity.rnfido
  * authentication.
  *
  * Holds no Play Services types so that reading the configuration never loads them. A null
- * field keeps the value of the request the native SDK built. The spec being present selects
- * Play Services routing even when every field is null.
+ * field keeps the value of the request the native SDK built. This spec is applied only when
+ * the Play Services route is selected; its presence does not select that route.
  *
  * Play Services offers no user verification setter, so none is modelled.
  *

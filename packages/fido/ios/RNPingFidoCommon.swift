@@ -409,9 +409,6 @@ public class RNPingFidoCommon: NSObject {
   ///   - options: JS options payload.
   ///   - action: Human-readable action used in error messages.
   ///   - methodErrorCode: Stable method-specific error code.
-  ///   - cancellationCode: Error code emitted when the failure classifies as a
-  ///     user or no-credential cancellation; `nil` keeps `methodErrorCode` for
-  ///     every failure (registration has no cancellation outcome).
   ///   - handlers: Shared promise bridge handlers.
   ///   - operation: Native FIDO operation closure to execute.
   @MainActor

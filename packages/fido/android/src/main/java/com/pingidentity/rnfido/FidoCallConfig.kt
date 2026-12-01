@@ -18,8 +18,9 @@ import com.pingidentity.rncore.utils.JsonBridgeMapper
  * @property useFido2ApiClient Explicit FIDO2 API routing flag; null keeps native auto-detection.
  * @property preferImmediatelyAvailableCredentials Authentication-only credential preference, retained as
  *   parsed. It is not consumed yet: it is kept for wiring through
- *   `FidoAuthenticateCustomizer.onGetCredentialRequest`, which the native 2.2.0 SDK does not offer, so a
- *   warning is emitted meanwhile. Always null for registration, where the top-level value is folded into
+ *   `FidoAuthenticateCustomizer.onGetCredentialRequest`, which the native 2.2.0 SDK does not offer, so an
+ *   explicit true value emits a warning meanwhile. False matches the native default. Always null for
+ *   registration, where the top-level value is folded into
  *   [createRequestSpec] instead.
  * @property createRequestSpec Credential Manager registration overrides, including the top-level credential
  *   preference unless `android.credentialManager` sets its own; null when none were supplied.
@@ -150,10 +151,12 @@ internal data class FidoCallConfig(
       if (ceremony != Ceremony.AUTHENTICATION || topLevelPreference == null) {
         return null
       }
-      reader.warnIfPresent(
-        PREFER_IMMEDIATELY_AVAILABLE_CREDENTIALS_KEY,
-        "Android does not support this option for authentication and the native sign-in flow applies"
-      )
+      if (topLevelPreference) {
+        reader.warnIfPresent(
+          PREFER_IMMEDIATELY_AVAILABLE_CREDENTIALS_KEY,
+          "Android does not support this option for authentication and the native sign-in flow applies"
+        )
+      }
       return topLevelPreference
     }
 

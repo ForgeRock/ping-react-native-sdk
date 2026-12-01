@@ -81,11 +81,14 @@ internal class FidoOptionReader(
    * Reads an array of strings.
    *
    * @param key Option key.
+   * @param rejectWhenNoStrings Whether a non-empty array with no string entries is rejected.
    * @return The string entries, or null when absent or not an array (a warning is emitted for
    *   the latter). Entries that are not strings are reported with their index and type and
    *   skipped.
+   * @throws IllegalArgumentException when [rejectWhenNoStrings] is true and a non-empty array
+   *   contains no string entries.
    */
-  fun stringList(key: String): List<String>? {
+  fun stringList(key: String, rejectWhenNoStrings: Boolean = false): List<String>? {
     if (!source.hasKey(key)) {
       return null
     }
@@ -94,7 +97,7 @@ internal class FidoOptionReader(
       return null
     }
     val array = source.getArray(key) ?: return null
-    return buildList {
+    val values = buildList {
       for (index in 0 until array.size()) {
         if (array.getType(index) == ReadableType.String) {
           array.getString(index)?.let { add(it) }
@@ -103,6 +106,12 @@ internal class FidoOptionReader(
         }
       }
     }
+    if (rejectWhenNoStrings && array.size() > 0 && values.isEmpty()) {
+      throw IllegalArgumentException(
+        "FIDO config key '${qualify(key)}' must contain at least one String entry when non-empty"
+      )
+    }
+    return values
   }
 
   /**

@@ -12,8 +12,8 @@ import kotlinx.serialization.json.JsonObject
  * Overrides for the Credential Manager `GetPublicKeyCredentialOption` built during FIDO
  * authentication.
  *
- * A null field keeps the value of the option the native SDK built. The spec being present
- * selects Credential Manager routing even when every field is null.
+ * A null field keeps the value of the option the native SDK built. This spec is applied only
+ * when the Credential Manager route is selected; its presence does not select that route.
  *
  * @property requestJsonPatch JSON merge patch applied to the request JSON.
  * @property clientDataHash Base64url (unpadded) client data hash.

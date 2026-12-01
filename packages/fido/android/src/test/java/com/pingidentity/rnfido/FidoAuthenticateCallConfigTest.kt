@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -174,7 +175,7 @@ class FidoAuthenticateCallConfigTest {
         "credentialManager",
         map(
           "clientDataHash" to 5,
-          "allowedProviders" to JavaOnlyArray.of(1),
+          "allowedProviders" to JavaOnlyArray.of(1, "a.b/a.b.C"),
           "preferImmediatelyAvailableCredentials" to true
         )
       )
@@ -187,6 +188,26 @@ class FidoAuthenticateCallConfigTest {
         "FIDO config key 'android.credentialManager.preferImmediatelyAvailableCredentials' received a Boolean; this key is not recognized and is ignored"
       ),
       warnings
+    )
+  }
+
+  /**
+   * Ensures a non-empty allowed provider array with no string entries is rejected.
+   */
+  @Test
+  fun allNonStringAllowedProvidersAreRejected() {
+    val error = assertThrows(IllegalArgumentException::class.java) {
+      resolve(
+        android(
+          "credentialManager",
+          map("allowedProviders" to JavaOnlyArray.of(1, false))
+        )
+      )
+    }
+
+    assertEquals(
+      "FIDO config key 'android.credentialManager.allowedProviders' must contain at least one String entry when non-empty",
+      error.message
     )
   }
 }

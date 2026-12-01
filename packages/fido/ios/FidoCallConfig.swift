@@ -15,7 +15,7 @@ import PingLogger
 struct FidoCallConfig: Sendable {
 
   /// The FIDO ceremony a bridge call drives. Registration ceremonies accept no
-  /// credential preference, so a supplied value is reported and ignored there.
+  /// credential preference, so a supplied true value is reported and ignored there.
   enum Ceremony {
     /// FIDO credential registration.
     case registration
@@ -48,7 +48,7 @@ struct FidoCallConfig: Sendable {
   /// cancels when no local credential matches.
   ///
   /// `nil` keeps the native full sign-in flow. Registration ceremonies have no
-  /// matching native parameter, so a supplied value is reported and ignored.
+  /// matching native parameter, so a supplied true value is reported and ignored.
   let preferImmediatelyAvailableCredentials: Bool?
 
   // MARK: - Parsing
@@ -147,12 +147,14 @@ struct FidoCallConfig: Sendable {
     // authenticate only (register ignores it) while Android 2.2.0 applies it to
     // registration only - tracked as a native defect ticket
     if ceremony == .registration {
-      warnOption(
-        preferImmediatelyAvailableCredentialsKey,
-        value,
-        "registration does not support this option and the full registration flow applies",
-        warn
-      )
+      if flag {
+        warnOption(
+          preferImmediatelyAvailableCredentialsKey,
+          value,
+          "registration does not support this option and the full registration flow applies",
+          warn
+        )
+      }
       return nil
     }
     return flag

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -194,5 +195,21 @@ class FidoCredentialManagerSignInCustomizerTest {
       listOf("FIDO sign-in option 'allowedProviders[0]' is not a valid component name (String of length 8); the entry is ignored"),
       warnings
     )
+  }
+
+  /**
+   * Ensures a non-empty provider list with no valid entries rejects instead of allowing every provider.
+   */
+  @Test
+  fun allInvalidProviderEntriesAreRejected() {
+    val error = assertThrows(IllegalArgumentException::class.java) {
+      customize(FidoCredentialManagerSignInSpec(allowedProviders = listOf("no-slash", "also-invalid")))
+    }
+
+    assertEquals(
+      "FIDO sign-in option 'allowedProviders' must contain at least one valid component name when non-empty",
+      error.message
+    )
+    assertEquals(2, warnings.size)
   }
 }

@@ -15,7 +15,7 @@ import RNPingCore
 /// Unit tests for the per-call FIDO configuration parsing and the
 /// per-method failure-code classification:
 /// - `preferImmediatelyAvailableCredentials` parses on authentication
-///   ceremonies and is reported and dropped on registration ceremonies.
+///   ceremonies; true is reported and dropped on registration ceremonies.
 /// - Off-platform (`android`) and mistyped option values are reported and
 ///   fall back to the native defaults.
 /// - Authentication failures that classify as cancellation reject with
@@ -61,6 +61,18 @@ final class FidoCallConfigTests: XCTestCase {
     XCTAssertNil(config.preferImmediatelyAvailableCredentials)
     XCTAssertEqual(warnings.count, 1)
     XCTAssertTrue(warnings[0].contains("preferImmediatelyAvailableCredentials"))
+  }
+
+  func testRegistrationCeremonyDoesNotWarnForFalsePreference() {
+    var warnings: [String] = []
+
+    let config = FidoCallConfig.parse(
+      ["preferImmediatelyAvailableCredentials": false],
+      ceremony: .registration
+    ) { warnings.append($0) }
+
+    XCTAssertNil(config.preferImmediatelyAvailableCredentials)
+    XCTAssertTrue(warnings.isEmpty)
   }
 
   func testAbsentPreferenceParsesToNilWithoutWarnings() {

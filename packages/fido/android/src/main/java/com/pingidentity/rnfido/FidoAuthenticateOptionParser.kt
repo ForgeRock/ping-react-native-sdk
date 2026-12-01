@@ -45,7 +45,7 @@ internal object FidoAuthenticateOptionParser {
     val spec = FidoCredentialManagerSignInSpec(
       requestJsonPatch = reader.map(REQUEST_JSON_KEY)?.let { JsonBridgeMapper.decodeReadableMap(it) },
       clientDataHash = reader.string(CLIENT_DATA_HASH_KEY),
-      allowedProviders = reader.stringList(ALLOWED_PROVIDERS_KEY)
+      allowedProviders = reader.stringList(ALLOWED_PROVIDERS_KEY, rejectWhenNoStrings = true)
     )
     reader.warnUnknownKeys(SIGN_IN_KEYS)
     return spec
