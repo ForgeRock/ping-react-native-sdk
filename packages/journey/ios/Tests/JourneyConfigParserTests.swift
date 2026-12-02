@@ -110,6 +110,30 @@ final class JourneyConfigParserTests: XCTestCase {
     XCTAssertNil(payload.oidc)
   }
 
+  func testParseHeadersDefaultsToEmptyDictionary() throws {
+    let config: NSDictionary = [
+      "serverUrl": "https://example.com/am"
+    ]
+
+    let payload = try JourneyConfigParser.parse(config)
+
+    XCTAssertTrue(payload.customHeaders.isEmpty)
+  }
+
+  func testParseHeadersMap() throws {
+    let config: NSDictionary = [
+      "serverUrl": "https://example.com/am",
+      "customHeaders": [
+        "x-test-user": "tester-1",
+        "x-trace-id": "abc-123"
+      ]
+    ]
+
+    let payload = try JourneyConfigParser.parse(config)
+
+    XCTAssertEqual(payload.customHeaders, ["x-test-user": "tester-1", "x-trace-id": "abc-123"])
+  }
+
   func testParseThrowsForNonBooleanPar() {
     let config: NSDictionary = [
       "serverUrl": "https://example.com/am",

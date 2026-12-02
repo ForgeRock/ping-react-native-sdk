@@ -82,6 +82,35 @@ const pingOneScopes = (Config.PINGONE_SCOPES ?? '')
   .filter(Boolean);
 
 /**
+ * Custom HTTP headers attached to Journey requests, sourced from
+ * `JOURNEY_CUSTOM_HEADERS` as a JSON object string
+ * (e.g. JOURNEY_CUSTOM_HEADERS={"x-test-user":"tester-1"}).
+ */
+const journeyCustomHeaders: Record<string, string> | undefined = (() => {
+  const invalidHeadersWarning =
+    '[PingSampleApp] JOURNEY_CUSTOM_HEADERS is not a valid JSON object of strings; ignoring.';
+  const raw = Config.JOURNEY_CUSTOM_HEADERS;
+  if (!raw?.trim()) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      Object.values(parsed).every(value => typeof value === 'string')
+    ) {
+      return parsed as Record<string, string>;
+    }
+    console.warn(invalidHeadersWarning);
+  } catch {
+    console.warn(invalidHeadersWarning);
+  }
+  return undefined;
+})();
+
+/**
  * Base Journey module configuration resolved directly from environment
  * variables.
  */
@@ -457,6 +486,7 @@ export const loginClient = createJourneyClient({
   realm: journeyConfig.realm,
   cookie: journeyConfig.cookie,
   logger: appLogger,
+  customHeaders: journeyCustomHeaders,
   modules: {
     oidc: {
       clientId: journeyConfig.clientId,

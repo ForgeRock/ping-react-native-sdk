@@ -26,6 +26,7 @@ enum JourneyConfigParser {
 
     let realm = readOptionalString(config["realm"])
     let cookie = readOptionalString(config["cookie"])
+    let customHeaders = ReadableMapUtils.readStringMap(config["customHeaders"] as? NSDictionary)
     let timeout = parseTimeout(config["timeout"])
     let clientId = readOptionalString(config["clientId"])
     let discoveryEndpoint = readOptionalString(config["discoveryEndpoint"])
@@ -104,6 +105,7 @@ enum JourneyConfigParser {
     return JourneyClientPayload(
       serverUrl: serverUrl,
       timeout: timeout,
+      customHeaders: customHeaders,
       realm: realm,
       cookie: cookie,
       oidc: oidcPayload,
