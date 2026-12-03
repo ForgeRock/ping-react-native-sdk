@@ -21,6 +21,8 @@ internal data class JourneyClientPayload(
     val serverUrl: String,
     /** Optional network timeout in milliseconds. */
     val timeout: Long?,
+    /** Optional custom HTTP headers attached to Journey requests. */
+    val customHeaders: Map<String, String>,
     /** Optional AM realm path. */
     val realm: String?,
     /** Optional cookie/session namespace override. */
@@ -104,6 +106,11 @@ internal object JourneyConfigParser {
     fun parse(config: ReadableMap): JourneyClientPayload {
         val serverUrl = requireString(config, "serverUrl")
         val timeout = if (config.hasKey("timeout")) config.getDouble("timeout").toLong() else null
+        val customHeaders = if (config.hasKey("customHeaders")) {
+            readStringMap(config.getMap("customHeaders"))
+        } else {
+            emptyMap()
+        }
         val realm = if (config.hasKey("realm")) config.getString("realm") else null
         val cookie = if (config.hasKey("cookie")) config.getString("cookie") else null
         val clientId = if (config.hasKey("clientId")) config.getString("clientId") else null
@@ -205,6 +212,7 @@ internal object JourneyConfigParser {
         return JourneyClientPayload(
             serverUrl = serverUrl,
             timeout = timeout,
+            customHeaders = customHeaders,
             realm = realm,
             cookie = cookie,
             oidc = oidcPayload,

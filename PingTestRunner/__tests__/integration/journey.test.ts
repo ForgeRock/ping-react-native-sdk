@@ -190,6 +190,36 @@ describe('@ping-identity/rn-journey — integration', () => {
       );
     });
 
+    it('forwards customHeaders to native configureJourney payload', async () => {
+      const mock = makeMock();
+      const mod = await loadJourney(mock);
+      const client = mod.createJourneyClient({
+        ...VALID_CONFIG,
+        customHeaders: { 'x-test-user': 'tester-1', 'x-trace-id': 'abc-123' },
+      });
+
+      await client.init();
+
+      expect(mock.configureJourney).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customHeaders: { 'x-test-user': 'tester-1', 'x-trace-id': 'abc-123' },
+        }),
+      );
+    });
+
+    it('omits customHeaders from the configure payload when not provided', async () => {
+      const mock = makeMock();
+      const mod = await loadJourney(mock);
+      const client = mod.createJourneyClient(VALID_CONFIG);
+
+      await client.init();
+
+      const payload = mock.configureJourney.mock.calls[0][0];
+      expect(
+        Object.prototype.hasOwnProperty.call(payload, 'customHeaders'),
+      ).toBe(false);
+    });
+
     it('omits par from the configure payload when not provided', async () => {
       const mock = makeMock();
       const mod = await loadJourney(mock);

@@ -73,12 +73,101 @@ function resolveStorageHandleId(
   return handle.id;
 }
 
+const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN_VALUE_CHARS = /[\u0000-\u0008\u000A-\u001F\u007F]/;
+
+/**
+ * Header names the native SDKs set themselves. Android appends a custom header
+ * to the request while iOS replaces any existing one, so supplying these would
+ * send duplicates on Android and silently override on iOS. They are rejected
+ * to keep both platforms identical.
+ */
+const PROTECTED_HEADER_NAMES: ReadonlySet<string> = new Set([
+  'accept-api-version',
+  'accept-language',
+  'content-type',
+  'x-requested-with',
+  'x-requested-platform',
+]);
+
+/**
+ * Validates custom HTTP headers before they cross the native bridge.
+ *
+ * @param headers - Candidate custom headers
+ * @returns A validated snapshot copy of the headers, or undefined when not provided
+ * @throws {JourneyError} When the shape, a name, a value, case-insensitive
+ * uniqueness, or an SDK-managed header name is invalid
+ */
+function validateCustomHeaders(
+  headers: unknown,
+): Record<string, string> | undefined {
+  if (headers === undefined) {
+    return undefined;
+  }
+
+  const fail = (detail: string): never => {
+    throw new JourneyError(
+      `[@ping-identity/rn-journey] Invalid customHeaders. ${detail}`,
+      'JOURNEY_CONFIG_ERROR',
+      'argument_error',
+    );
+  };
+
+  if (
+    headers === null ||
+    typeof headers !== 'object' ||
+    Array.isArray(headers)
+  ) {
+    return fail('Provide a plain object of string header names to values.');
+  }
+
+  const seen = new Set<string>();
+  for (const [name, value] of Object.entries(headers)) {
+    if (!HTTP_TOKEN_PATTERN.test(name)) {
+      fail(`Header name "${name}" is not a valid HTTP token.`);
+    }
+    if (typeof value !== 'string') {
+      fail(`Header "${name}" must have a string value.`);
+    }
+    if (FORBIDDEN_VALUE_CHARS.test(value as string)) {
+      fail(`Header "${name}" value contains control characters.`);
+    }
+    const normalizedName = name.toLowerCase();
+    if (PROTECTED_HEADER_NAMES.has(normalizedName)) {
+      fail(`Header "${name}" is managed by the SDK and cannot be overridden.`);
+    }
+    if (seen.has(normalizedName)) {
+      fail(`Header "${name}" is duplicated (names are case-insensitive).`);
+    }
+    seen.add(normalizedName);
+  }
+
+  return { ...headers } as Record<string, string>;
+}
+
 /**
  * Creates a native-backed Journey client instance.
  *
  * @param config - Journey configuration payload.
  * @returns A `JourneyClient` handle for imperative Journey flows.
- * @throws {Error} When required configuration is missing.
+ * @throws {JourneyError} With type `argument_error` when `config.serverUrl`
+ * is missing or blank, `customHeaders` fails validation (invalid shape, HTTP
+ * token name, string value, control characters, case-insensitive duplicates,
+ * or SDK-managed header names), or a storage handle was not created by
+ * `@ping-identity/rn-storage`.
+ * @example
+ * ```ts
+ * import { createJourneyClient } from '@ping-identity/rn-journey';
+ *
+ * const client = createJourneyClient({
+ *   serverUrl: 'https://example.com/am',
+ *   realm: 'alpha',
+ *   customHeaders: { 'x-trace-id': 'trace-123' },
+ * });
+ *
+ * await client.init();
+ * ```
  */
 export function createJourneyClient(config: JourneyConfig): JourneyClient {
   if (!config.serverUrl?.trim()) {
@@ -89,6 +178,7 @@ export function createJourneyClient(config: JourneyConfig): JourneyClient {
     );
   }
 
+  const customHeaders = validateCustomHeaders(config.customHeaders);
   let journeyId: string | null = null;
   const sessionStorageId = resolveStorageHandleId(
     config.modules?.session?.storage,
@@ -111,6 +201,7 @@ export function createJourneyClient(config: JourneyConfig): JourneyClient {
   const nativeConfig: NativeJourneyConfig = {
     serverUrl: config.serverUrl,
     timeout: config.timeout,
+    ...(customHeaders !== undefined ? { customHeaders } : {}),
     realm: config.realm,
     cookie: config.cookie,
     clientId: oidcConfig?.clientId,

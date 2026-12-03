@@ -12,7 +12,9 @@ import com.pingidentity.journey.module.Oidc
 import com.pingidentity.journey.module.Session
 import com.pingidentity.oidc.OidcClientConfig
 import com.pingidentity.oidc.OpenIdConfiguration
+import com.pingidentity.orchestrate.OverrideMode
 import com.pingidentity.orchestrate.Workflow
+import com.pingidentity.orchestrate.module.CustomHeader
 import com.pingidentity.storage.CacheStrategy
 import com.pingidentity.storage.EncryptedDataStoreStorageConfig
 import com.pingidentity.rncore.CoreRuntime
@@ -73,6 +75,13 @@ internal class JourneyClientFactory(
 
             payload.realm?.let { realm = it }
             payload.cookie?.let { cookie = it }
+
+            if (payload.customHeaders.isNotEmpty()) {
+                // APPEND keeps the default CustomHeader registered by Journey (API version, language).
+                module(CustomHeader, mode = OverrideMode.APPEND) {
+                    payload.customHeaders.forEach { (name, value) -> header(name, value) }
+                }
+            }
 
             resolveOidcConfig(payload)?.let { oidcConfig ->
                 module(Oidc) {

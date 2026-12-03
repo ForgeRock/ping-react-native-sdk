@@ -86,6 +86,33 @@ export type JourneyConfig = {
    */
   timeout?: number;
   /**
+   * Optional custom HTTP headers attached to Journey requests.
+   *
+   * @remarks
+   * Headers are applied to the Journey start and continue (authenticate
+   * endpoint) requests on both platforms through the native SDK's custom
+   * header module, in addition to the SDK's default Journey headers. They do
+   * not apply to standalone OIDC client requests or to the browser-based
+   * authorize request.
+   *
+   * Headers are static per client: they are validated and read once when
+   * `createJourneyClient` is called and cannot be changed afterwards. To send
+   * different values, create a new client.
+   *
+   * Validation throws an `argument_error` for: a non-plain-object value, a name
+   * that is not a valid HTTP token, a non-string value, control characters in a
+   * value, names that differ only by case, and SDK-managed names
+   * (`Accept-API-Version`, `Accept-Language`, `Content-Type`,
+   * `X-Requested-With`, `X-Requested-Platform`). The managed names are rejected
+   * because the native SDKs resolve a collision differently (Android appends a
+   * second header, iOS replaces the existing one).
+   *
+   * Do not put secrets or credentials (access tokens, passwords, API keys) in
+   * these headers. Values are held in JS and native memory for the lifetime of
+   * the client and are sent on every Journey request.
+   */
+  customHeaders?: Record<string, string>;
+  /**
    * Optional Journey logger used by the native workflow.
    *
    * @remarks
