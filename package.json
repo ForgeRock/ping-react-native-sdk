@@ -90,7 +90,8 @@
   },
   "resolutions": {
     "js-yaml": "4.3.2",
-    "decode-uri-component": "0.5.0"
+    "decode-uri-component": "0.5.0",
+    "cacache/glob": "14.0.7"
   },
   "engines": {
     "node": ">=20"
