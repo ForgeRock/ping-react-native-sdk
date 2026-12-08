@@ -237,6 +237,144 @@ describe('Binding API', () => {
     const err = await client.signForJourney(journey).catch((e) => e);
     expect(err).toBeInstanceOf(BindingError);
     expect(err.code).toBe('BINDING_NOT_REGISTERED');
+    expect(err.clientError).toBeUndefined();
+  });
+
+  describe('clientError on rejections', () => {
+    const makeJourney = () => ({
+      getId: jest.fn().mockResolvedValue('journey-123'),
+    });
+
+    it.each([
+      ['Abort', 'BINDING_AUTH_FAILED'],
+      ['Timeout', 'BINDING_SIGN_ERROR'],
+      ['ClientNotRegistered', 'BINDING_NOT_REGISTERED'],
+    ])(
+      'signForJourney exposes clientError %s and keeps code %s',
+      async (clientError, code) => {
+        (getNativeModule as jest.Mock).mockReturnValue({
+          signForJourney: jest.fn().mockRejectedValue({
+            error: code,
+            type: 'binding_error',
+            message: 'sign failed',
+            userInfo: {
+              error: code,
+              type: 'binding_error',
+              message: 'sign failed',
+              clientError,
+            },
+          }),
+        });
+
+        const err = await createBindingClient()
+          .signForJourney(makeJourney())
+          .catch((e) => e);
+
+        expect(err).toBeInstanceOf(BindingError);
+        expect(err.code).toBe(code);
+        expect(err.clientError).toBe(clientError);
+      },
+    );
+
+    it.each([
+      ['Abort', 'BINDING_CANCELLED'],
+      ['Unsupported', 'BINDING_UNSUPPORTED_DEVICE'],
+    ])(
+      'bindForJourney exposes clientError %s and keeps code %s',
+      async (clientError, code) => {
+        (getNativeModule as jest.Mock).mockReturnValue({
+          bindForJourney: jest.fn().mockRejectedValue({
+            error: code,
+            type: 'binding_error',
+            message: 'bind failed',
+            userInfo: { clientError },
+          }),
+        });
+
+        const err = await createBindingClient()
+          .bindForJourney(makeJourney())
+          .catch((e) => e);
+
+        expect(err).toBeInstanceOf(BindingError);
+        expect(err.code).toBe(code);
+        expect(err.clientError).toBe(clientError);
+      },
+    );
+
+    it('signForJourney exposes clientError from the iOS rejection shape', async () => {
+      (getNativeModule as jest.Mock).mockReturnValue({
+        signForJourney: jest.fn().mockRejectedValue({
+          code: 'BINDING_AUTH_FAILED',
+          message: 'auth failed',
+          userInfo: { clientError: 'Abort' },
+        }),
+      });
+
+      const err = await createBindingClient()
+        .signForJourney(makeJourney())
+        .catch((e) => e);
+
+      expect(err).toBeInstanceOf(BindingError);
+      expect(err.code).toBe('BINDING_AUTH_FAILED');
+      expect(err.clientError).toBe('Abort');
+    });
+
+    it.each(['BINDING_UI_UNAVAILABLE', 'BINDING_CALLBACK_NOT_FOUND'])(
+      'signForJourney leaves clientError undefined for the pre-sign rejection %s',
+      async (code) => {
+        (getNativeModule as jest.Mock).mockReturnValue({
+          signForJourney: jest.fn().mockRejectedValue({
+            error: code,
+            type: 'binding_error',
+            message: 'rejected before native signing',
+          }),
+        });
+
+        const err = await createBindingClient()
+          .signForJourney(makeJourney())
+          .catch((e) => e);
+
+        expect(err).toBeInstanceOf(BindingError);
+        expect(err.code).toBe(code);
+        expect(err.clientError).toBeUndefined();
+      },
+    );
+
+    it.each(['BINDING_UI_UNAVAILABLE', 'BINDING_CALLBACK_NOT_FOUND'])(
+      'bindForJourney leaves clientError undefined for the pre-bind rejection %s',
+      async (code) => {
+        (getNativeModule as jest.Mock).mockReturnValue({
+          bindForJourney: jest.fn().mockRejectedValue({
+            error: code,
+            type: 'binding_error',
+            message: 'rejected before native binding',
+          }),
+        });
+
+        const err = await createBindingClient()
+          .bindForJourney(makeJourney())
+          .catch((e) => e);
+
+        expect(err).toBeInstanceOf(BindingError);
+        expect(err.code).toBe(code);
+        expect(err.clientError).toBeUndefined();
+      },
+    );
+
+    it('does not add a clientError to successful sign and bind results', async () => {
+      (getNativeModule as jest.Mock).mockReturnValue({
+        bindForJourney: jest.fn().mockResolvedValue({ type: 'success' }),
+        signForJourney: jest.fn().mockResolvedValue({ type: 'success' }),
+      });
+      const client = createBindingClient();
+
+      await expect(client.bindForJourney(makeJourney())).resolves.toEqual({
+        type: 'success',
+      });
+      await expect(client.signForJourney(makeJourney())).resolves.toEqual({
+        type: 'success',
+      });
+    });
   });
 
   it('normalizes blank logger id to undefined', async () => {

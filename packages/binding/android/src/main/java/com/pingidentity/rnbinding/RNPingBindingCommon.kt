@@ -19,6 +19,7 @@ import com.pingidentity.device.binding.journey.DeviceSigningVerifierCallback
 import com.pingidentity.logger.NONE
 import com.pingidentity.logger.Logger
 import com.pingidentity.rncore.CoreRuntime
+import com.pingidentity.rncore.error.ClientErrorExtras
 import com.pingidentity.rncore.error.ErrorType
 import com.pingidentity.rncore.utils.launchBridge
 import kotlinx.coroutines.CompletableDeferred
@@ -26,6 +27,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import java.lang.ref.WeakReference
+
+private const val CLIENT_ERROR_MISSING_WARNING =
+  "Device binding ceremony failed but the callback recorded no client error"
 
 /**
  * Shared implementation for device binding and signing-verifier operations on Android.
@@ -136,8 +140,13 @@ object RNPingBindingCommon {
       }.fold(
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
+          // The native bind records the client error on the callback before returning the failure.
+          val extras = ClientErrorExtras.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(CLIENT_ERROR_MISSING_WARNING, null)
+          }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_BIND_ERROR),
-            error.localizedMessage ?: "Journey device binding callback execution failed.", throwable = error)
+            error.localizedMessage ?: "Journey device binding callback execution failed.",
+            throwable = error, extras = extras)
         }
       )
     }
@@ -188,8 +197,13 @@ object RNPingBindingCommon {
       }.fold(
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
+          // The native sign records the client error on the callback before returning the failure.
+          val extras = ClientErrorExtras.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(CLIENT_ERROR_MISSING_WARNING, null)
+          }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_SIGN_ERROR),
-            error.localizedMessage ?: "Journey device signing callback execution failed.", throwable = error)
+            error.localizedMessage ?: "Journey device signing callback execution failed.",
+            throwable = error, extras = extras)
         }
       )
     }

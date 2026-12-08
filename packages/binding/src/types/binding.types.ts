@@ -260,10 +260,16 @@ export interface BindingClient {
   /**
    * Executes an active Journey DeviceBindingCallback.
    *
+   * @remarks
+   * When the ceremony fails after native binding has started, the rejection
+   * exposes the native SDK's `clientError` as `BindingError.clientError`.
+   * It is `undefined` when the failure happened before native execution
+   * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`).
+   *
    * @param journey - Active Journey instance.
    * @param options - Optional bind callback execution options.
    * @returns A promise that resolves when callback execution succeeds.
-   * @throws BindingError when callback execution fails.
+   * @throws {BindingError} When callback execution fails.
    */
   bindForJourney(
     journey: JourneyInstance,
@@ -273,10 +279,35 @@ export interface BindingClient {
   /**
    * Executes an active Journey DeviceSigningVerifierCallback.
    *
+   * @remarks
+   * When the ceremony fails after native signing has started, the native SDK
+   * records a `clientError` on the callback (`Abort`, `Timeout`,
+   * `Unsupported` or `ClientNotRegistered`) and the rejection exposes it as
+   * `BindingError.clientError`. Catch the rejection and still call
+   * `journey.next(...)` so the server can route on it.
+   * `BINDING_UI_UNAVAILABLE` and `BINDING_CALLBACK_NOT_FOUND` are rejected
+   * before native signing starts: nothing is recorded and `clientError` is
+   * `undefined`, so rethrow those instead of submitting. The rejection code
+   * for the same failure can differ between iOS and Android.
+   *
    * @param journey - Active Journey instance.
    * @param options - Optional sign callback execution options.
    * @returns A promise that resolves when callback execution succeeds.
-   * @throws BindingError when callback execution fails.
+   * @throws {BindingError} When the ceremony cannot start
+   * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`) or fails after
+   * native signing starts.
+   *
+   * @example
+   * ```ts
+   * try {
+   *   await binding.signForJourney(journey, { index: 0 });
+   * } catch (err) {
+   *   if (!(err instanceof BindingError) || err.clientError === undefined) {
+   *     throw err;
+   *   }
+   * }
+   * await journey.next({});
+   * ```
    */
   signForJourney(
     journey: JourneyInstance,
@@ -292,19 +323,83 @@ export type BindingJourneyResult = {
 };
 
 /**
+ * Client error value recorded by the native SDK for a failed device bind or
+ * sign ceremony.
+ *
+ * @remarks
+ * Surfaced as {@link BindingError.clientError} on `bindForJourney` and
+ * `signForJourney` rejections that happened after native execution started.
+ * It is the value the server receives with the callback on the next
+ * `journey.next(...)`.
+ *
+ * The set is open: values other than the four listed are passed through
+ * unchanged. On Android, `Unsupported` is reported by `bindForJourney` only.
+ *
+ * @public
+ */
+export type BindingClientErrorName =
+  | 'Abort'
+  | 'Timeout'
+  | 'Unsupported'
+  | 'ClientNotRegistered'
+  | (string & {});
+
+/**
  * Error thrown when binding operations fail.
  *
  * Extends {@link PingError} to allow per-package `instanceof` narrowing.
+ *
+ * On `bindForJourney` and `signForJourney` failures that reach native
+ * execution, `clientError` carries the value the native SDK recorded for the
+ * server; see {@link BindingClientErrorName}.
  */
 export class BindingError extends PingError {
-  constructor(message: string, code: string, type: string, status?: number) {
+  /**
+   * Client error recorded by the native SDK for the failed ceremony, for
+   * example `'Abort'` after a user cancellation.
+   *
+   * @remarks
+   * `undefined` when the failure happened before native execution started
+   * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`) and for key
+   * management rejections. It is the value the server receives and can
+   * intentionally disagree with `code`, which is the bridge-local
+   * classification and differs between iOS and Android for the same failure.
+   */
+  readonly clientError?: BindingClientErrorName;
+
+  constructor(
+    message: string,
+    code: string,
+    type: string,
+    status?: number,
+    clientError?: BindingClientErrorName,
+  ) {
     super(message, code, type, status);
     this.name = 'BindingError';
+    if (clientError !== undefined) this.clientError = clientError;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 
+  /**
+   * Normalizes a native rejection or JavaScript error into a `BindingError`.
+   *
+   * @param raw - Caught value, typically a native bridge rejection.
+   * @returns The same instance when `raw` is already a `BindingError`;
+   * otherwise a new `BindingError`, with `clientError` read from
+   * `userInfo.clientError` when it is a non-blank string.
+   */
   static from(raw: unknown): BindingError {
-    return PingError.fromAs(raw, BindingError);
+    if (raw instanceof BindingError) return raw;
+    const normalizedError = PingError.from(raw);
+    const bindingError = new BindingError(
+      normalizedError.message,
+      normalizedError.code,
+      normalizedError.type,
+      normalizedError.status,
+      PingError.clientErrorFrom(raw),
+    );
+    if (raw instanceof Error && raw.stack) bindingError.stack = raw.stack;
+    return bindingError;
   }
 }
 

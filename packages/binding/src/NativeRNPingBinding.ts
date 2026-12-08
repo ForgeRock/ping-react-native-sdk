@@ -30,6 +30,11 @@ export interface Spec extends TurboModule {
   /**
    * Executes a Journey-scoped DeviceBindingCallback resolved from a Journey instance id.
    *
+   * @remarks
+   * When the ceremony fails after native execution has started, the rejection carries
+   * an optional `userInfo.clientError` string. It is absent for rejections raised before
+   * native execution (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`).
+   *
    * @param journeyId - Native Journey instance id.
    * @param options - Bind callback execution options.
    * @param config - Per-client binding runtime configuration payload.
@@ -43,6 +48,11 @@ export interface Spec extends TurboModule {
 
   /**
    * Executes a Journey-scoped DeviceSigningVerifierCallback resolved from a Journey instance id.
+   *
+   * @remarks
+   * When the ceremony fails after native signing has started, the rejection carries
+   * an optional `userInfo.clientError` string. It is absent for rejections raised before
+   * native signing (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`).
    *
    * @param journeyId - Native Journey instance id.
    * @param options - Sign callback execution options.

@@ -940,22 +940,12 @@ export class FidoError extends PingError {
   static from(raw: unknown): FidoError {
     if (raw instanceof FidoError) return raw;
     const normalizedError = PingError.from(raw);
-    const rawRecord = raw as Record<string, unknown>;
-    const userInfo =
-      rawRecord?.userInfo && typeof rawRecord.userInfo === 'object'
-        ? (rawRecord.userInfo as Record<string, unknown>)
-        : null;
-    const clientError =
-      typeof userInfo?.clientError === 'string' &&
-      userInfo.clientError.trim().length > 0
-        ? userInfo.clientError
-        : undefined;
     const fidoError = new FidoError(
       normalizedError.message,
       normalizedError.code,
       normalizedError.type,
       normalizedError.status,
-      clientError,
+      PingError.clientErrorFrom(raw),
     );
     if (raw instanceof Error && raw.stack) fidoError.stack = raw.stack;
     return fidoError;

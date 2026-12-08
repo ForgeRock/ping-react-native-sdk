@@ -1,0 +1,105 @@
+#
+# Copyright (c) 2026 Ping Identity Corporation. All rights reserved.
+#
+# This software may be modified and distributed under the terms
+# of the MIT license. See the LICENSE file for details.
+#
+name: Build Old Architecture
+
+# Builds PingTestRunner with the React Native classic bridge (Old Architecture)
+# enabled. PingTestRunner consumes every published package, so one build
+# exercises each package's classic entry point on both platforms. The packages
+# ship dual-architecture bridges, but only New Architecture was exercised in
+# CI — which is how the rn-oidc classic link failure (missing event emitter
+# gate in its podspec) went unnoticed. This workflow fails when a package's
+# classic entry point no longer compiles or links.
+
+on:
+  workflow_call:
+
+env:
+  IOS_TESTRUNNER_DIR: PingTestRunner/ios
+  ANDROID_TESTRUNNER_DIR: PingTestRunner/android
+  XCODE_VERSION: '26.4.1'
+  RUBY_VERSION: '3.3.6'
+  BUNDLE_GEMFILE: ${{ github.workspace }}/PingTestRunner/Gemfile
+
+jobs:
+  # Compile the Android app with newArchEnabled=false. Runs on a fresh runner
+  # so stale New Architecture Gradle state cannot leak between architectures.
+  build-android-old-arch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup project dependencies
+        uses: ./.github/actions/setup-proj
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: gradle
+
+      # A clean output directory is required: switching architectures in place
+      # fails with internal-visibility Kotlin errors from stale newarch/oldarch
+      # compile classes.
+      - name: Build PingTestRunner (Old Architecture)
+        working-directory: ${{ env.ANDROID_TESTRUNNER_DIR }}
+        run: ./gradlew --no-daemon --stacktrace clean app:assembleDebug -PnewArchEnabled=false
+
+  # Compile the iOS workspace with RCT_NEW_ARCH_ENABLED=0 (build only, no
+  # tests — the New Architecture unit-test job owns runtime verification).
+  build-ios-old-arch:
+    runs-on: macos-26-xlarge
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup project dependencies
+        uses: ./.github/actions/setup-proj
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ env.RUBY_VERSION }}
+          bundler-cache: true
+
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_${{ env.XCODE_VERSION }}.app && /usr/bin/xcodebuild -version
+
+      # The Podfile hardcodes RCT_NEW_ARCH_ENABLED = "1". An exported env value
+      # cannot override a Ruby assignment, so patch the line in the checkout
+      # (never committed) before pod install.
+      - name: Install CocoaPods (Old Architecture)
+        working-directory: ${{ env.IOS_TESTRUNNER_DIR }}
+        run: |
+          sed -i.bak "s/ENV\['RCT_NEW_ARCH_ENABLED'\] = \"1\"/ENV['RCT_NEW_ARCH_ENABLED'] = \"0\"/" Podfile
+          grep -n "RCT_NEW_ARCH_ENABLED.*\"0\"" Podfile
+          bundle exec pod install --repo-update
+
+      # PingTestRunner has no MLKit dependencies, so it builds for the simulator
+      # exactly like the New Architecture unit-test job.
+      - name: Build PingTestRunner (Old Architecture)
+        working-directory: ${{ env.IOS_TESTRUNNER_DIR }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace PingTestRunner.xcworkspace \
+            -scheme PingTestRunner \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/oldarch-dd \
+            CODE_SIGNING_ALLOWED=NO \
+            build \
+            | xcbeautify

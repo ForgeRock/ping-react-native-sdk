@@ -6,6 +6,7 @@
  */
 import Foundation
 import PingBinding
+import RNPingCore
 
 private let kErrSecInvalidKey: Int = -25300
 
@@ -72,6 +73,45 @@ extension RNPingBindingCommon {
       return .cancelled
     }
     return defaultCode
+  }
+
+  /// Reads the client error the native SDK recorded for a failed bind or sign.
+  ///
+  /// `callback.bind` and `callback.sign` always return a `DeviceBindingStatus` on failure, and
+  /// that status carries the same value the SDK writes to the callback's `clientError` input.
+  ///
+  /// - Parameter error: The failure returned by the native bind or sign operation.
+  /// - Returns: The client error string, or `nil` when `error` is not a `DeviceBindingStatus`.
+  static func clientError(from error: Error) -> String? {
+    (error as? DeviceBindingStatus)?.clientError
+  }
+
+  /// Builds the rejection for a failed bind or sign ceremony.
+  ///
+  /// - Parameters:
+  ///   - error: The failure returned by the native bind or sign operation.
+  ///   - defaultCode: The fallback code when no specific mapping applies.
+  ///   - warn: Called with a diagnostic message when the failure carries no client error.
+  /// - Returns: The `GenericError` payload, with the client error as an extra, and the
+  ///   underlying `NSError` carrying the same extra in its userInfo.
+  static func makeRejection(
+    for error: Error,
+    defaultCode: BindingErrorCode,
+    warn: (String) -> Void
+  ) -> (error: GenericError, underlying: NSError) {
+    let code = resolveBindingErrorCode(error, defaultCode: defaultCode)
+    let extras = ClientErrorExtras.extras(clientError: clientError(from: error)) {
+      warn("Device binding ceremony failed but the native SDK recorded no client error")
+    }
+    return (
+      GenericError(
+        type: .bindingError,
+        error: code.rawValue,
+        message: error.localizedDescription,
+        extras: extras
+      ),
+      ClientErrorExtras.underlying(error, extras: extras)
+    )
   }
 
   /// Returns true when [error] represents a user-initiated cancellation that should map to

@@ -150,10 +150,16 @@ export function createBindingClient(config: BindingConfig = {}): BindingClient {
     /**
      * Executes an active Journey DeviceBindingCallback.
      *
+     * @remarks
+     * When the ceremony fails after native binding has started, the rejection
+     * exposes the native SDK's `clientError` as `BindingError.clientError`.
+     * It is `undefined` when the failure happened before native execution
+     * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`).
+     *
      * @param journey - Active Journey instance.
      * @param options - Optional bind callback execution options.
      * @returns A promise that resolves when callback execution succeeds.
-     * @throws BindingError when native callback execution fails.
+     * @throws {BindingError} When native callback execution fails.
      */
     async bindForJourney(
       journey: JourneyInstance,
@@ -185,10 +191,35 @@ export function createBindingClient(config: BindingConfig = {}): BindingClient {
     /**
      * Executes an active Journey DeviceSigningVerifierCallback.
      *
+     * @remarks
+     * When the ceremony fails after native signing has started, the native SDK
+     * records a `clientError` on the callback (`Abort`, `Timeout`,
+     * `Unsupported` or `ClientNotRegistered`) and the rejection exposes it as
+     * `BindingError.clientError`. Catch the rejection and still call
+     * `journey.next(...)` so the server can route on it.
+     * `BINDING_UI_UNAVAILABLE` and `BINDING_CALLBACK_NOT_FOUND` are rejected
+     * before native signing starts: nothing is recorded and `clientError` is
+     * `undefined`, so rethrow those instead of submitting. The rejection code
+     * for the same failure can differ between iOS and Android.
+     *
      * @param journey - Active Journey instance.
      * @param options - Optional sign callback execution options.
      * @returns A promise that resolves when callback execution succeeds.
-     * @throws BindingError when native callback execution fails.
+     * @throws {BindingError} When the ceremony cannot start
+     * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`) or fails after
+     * native signing starts.
+     *
+     * @example
+     * ```ts
+     * try {
+     *   await binding.signForJourney(journey, { index: 0 });
+     * } catch (err) {
+     *   if (!(err instanceof BindingError) || err.clientError === undefined) {
+     *     throw err;
+     *   }
+     * }
+     * await journey.next({});
+     * ```
      */
     async signForJourney(
       journey: JourneyInstance,
@@ -273,6 +304,7 @@ export type {
   BindingBiometricSignConfig,
   BindingClient,
   BindingClientConfig,
+  BindingClientErrorName,
   BindingConfig,
   BindingErrorCode,
   BindingJourneyBindOptions,
