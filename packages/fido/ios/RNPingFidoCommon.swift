@@ -571,8 +571,11 @@ public class RNPingFidoCommon: NSObject {
         // The collector's errorCode is a WebAuthn DOMException name (set by
         // handleError inside register()'s own failure path); forwarded as the
         // clientError extra so apps can propagate it via next({collectors: []}).
-        let extras = FidoClientErrorMapper.extras(errorCode: collector.errorCode) {
-          collector.logger.w($0, error: nil)
+        let extras = ClientErrorExtras.extras(clientError: collector.errorCode) {
+          collector.logger.w(
+            "FIDO DaVinci ceremony failed but the collector recorded no client error code",
+            error: nil
+          )
         }
         handlers.reject(
           GenericError(
@@ -581,7 +584,7 @@ public class RNPingFidoCommon: NSObject {
             message: error.localizedDescription,
             extras: extras
           ),
-          underlying: FidoClientErrorMapper.underlying(error, extras: extras)
+          underlying: ClientErrorExtras.underlying(error, extras: extras)
         )
       }
     }
@@ -670,8 +673,11 @@ public class RNPingFidoCommon: NSObject {
         // The collector's errorCode is a WebAuthn DOMException name (set by
         // handleError inside authenticate()'s own failure path); forwarded as the
         // clientError extra so apps can propagate it via next({collectors: []}).
-        let extras = FidoClientErrorMapper.extras(errorCode: collector.errorCode) {
-          collector.logger.w($0, error: nil)
+        let extras = ClientErrorExtras.extras(clientError: collector.errorCode) {
+          collector.logger.w(
+            "FIDO DaVinci ceremony failed but the collector recorded no client error code",
+            error: nil
+          )
         }
         handlers.reject(
           GenericError(
@@ -684,7 +690,7 @@ public class RNPingFidoCommon: NSObject {
             message: error.localizedDescription,
             extras: extras
           ),
-          underlying: FidoClientErrorMapper.underlying(error, extras: extras)
+          underlying: ClientErrorExtras.underlying(error, extras: extras)
         )
       }
     }

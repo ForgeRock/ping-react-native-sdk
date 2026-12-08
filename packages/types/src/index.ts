@@ -284,4 +284,27 @@ export class PingError extends Error {
     if (raw instanceof Error && raw.stack) err.stack = raw.stack;
     return err;
   }
+
+  /**
+   * Reads the native ceremony's `clientError` from a caught rejection value.
+   *
+   * Native SDK ceremonies (device bind/sign, FIDO) record a client error name
+   * on their callback or collector when they fail, and the native bridges
+   * forward it as the `clientError` key of the rejection `userInfo`. Returns
+   * the value only when it is a non-blank string; `undefined` otherwise (no
+   * `userInfo`, key absent, wrong type, or blank).
+   *
+   * @param raw - Caught value, typically a native bridge rejection.
+   * @returns The client error name, or `undefined` when the rejection carries none.
+   */
+  static clientErrorFrom(raw: unknown): string | undefined {
+    const u =
+      (raw as Record<string, unknown>)?.userInfo &&
+      typeof (raw as Record<string, unknown>).userInfo === 'object'
+        ? ((raw as Record<string, unknown>).userInfo as Record<string, unknown>)
+        : null;
+    return typeof u?.clientError === 'string' && u.clientError.trim().length > 0
+      ? u.clientError
+      : undefined;
+  }
 }

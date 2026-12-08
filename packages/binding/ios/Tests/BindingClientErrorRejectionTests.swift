@@ -7,17 +7,18 @@
 
 import XCTest
 import PingBinding
+import RNPingCore
 @testable import RNPingBinding
 
 @MainActor
-final class BindingClientErrorMapperTests: XCTestCase {
+final class BindingClientErrorRejectionTests: XCTestCase {
 
   // MARK: - extras
 
   func testExtrasForwardsNonBlankClientError() {
     var warnings: [String] = []
 
-    let extras = BindingClientErrorMapper.extras(clientError: "Timeout") { warnings.append($0) }
+    let extras = ClientErrorExtras.extras(clientError: "Timeout") { warnings.append("warned") }
 
     XCTAssertEqual(extras, ["clientError": "Timeout"])
     XCTAssertTrue(warnings.isEmpty)
@@ -27,7 +28,7 @@ final class BindingClientErrorMapperTests: XCTestCase {
     for missing in [nil, "", "   ", "\n\t"] as [String?] {
       var warnings: [String] = []
 
-      let extras = BindingClientErrorMapper.extras(clientError: missing) { warnings.append($0) }
+      let extras = ClientErrorExtras.extras(clientError: missing) { warnings.append("warned") }
 
       XCTAssertNil(extras, "Expected no extras for \(String(describing: missing))")
       XCTAssertEqual(warnings.count, 1)
@@ -39,7 +40,7 @@ final class BindingClientErrorMapperTests: XCTestCase {
   func testUnderlyingMergesExtrasAndPreservesDomainCodeAndUserInfo() {
     let original = NSError(domain: "native.domain", code: 42, userInfo: ["existing": "value"])
 
-    let merged = BindingClientErrorMapper.underlying(original, extras: ["clientError": "Abort"])
+    let merged = ClientErrorExtras.underlying(original, extras: ["clientError": "Abort"])
 
     XCTAssertEqual(merged.domain, "native.domain")
     XCTAssertEqual(merged.code, 42)
@@ -51,7 +52,7 @@ final class BindingClientErrorMapperTests: XCTestCase {
     let original = NSError(domain: "native.domain", code: 42, userInfo: ["existing": "value"])
 
     for extras in [nil, [:]] as [[String: String]?] {
-      let result = BindingClientErrorMapper.underlying(original, extras: extras)
+      let result = ClientErrorExtras.underlying(original, extras: extras)
 
       XCTAssertEqual(result.domain, "native.domain")
       XCTAssertEqual(result.code, 42)

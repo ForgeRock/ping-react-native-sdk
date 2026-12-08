@@ -104,9 +104,9 @@ jobs:
     secrets: inherit
 
   # Detect whether the PR touches files that affect Old Architecture builds
-  # (native bridge sources, podspecs, app projects, or the gate workflow itself).
-  # The old-arch build is expensive (two pod installs + two Xcode builds), so it
-  # is skipped for JS-only, docs-only, and CI-only PRs.
+  # (native bridge sources, podspecs, the app projects, or the gate itself).
+  # The old-arch build is a full pod install + Xcode/Gradle build per platform,
+  # so it is skipped for JS-only, docs-only, and CI-only PRs.
   old-arch-changes:
     runs-on: ubuntu-latest
     outputs:
@@ -124,14 +124,17 @@ jobs:
               - 'packages/*/android/**'
               - 'packages/*/ios/**'
               - 'packages/*/*.podspec'
-              - 'PingSampleApp/**'
+              - 'packages/*/package.json'
+              - 'package.json'
+              - 'yarn.lock'
               - 'PingTestRunner/**'
               - '.github/workflows/build-old-arch.yml'
               - '.github/actions/setup-proj/**'
 
-  # Build both apps with the classic bridge (Old Architecture) on both platforms.
-  # The packages ship dual-architecture bridges; this gate fails when a classic
-  # entry point stops compiling or linking (e.g. missing podspec source files).
+  # Build PingTestRunner (which consumes every package) with the classic bridge
+  # (Old Architecture) on both platforms. The packages ship dual-architecture
+  # bridges; this gate fails when a classic entry point stops compiling or
+  # linking (e.g. missing podspec source files).
   old-arch-build:
     needs: [js-unit-tests, old-arch-changes]
     if: needs.old-arch-changes.outputs.native == 'true'

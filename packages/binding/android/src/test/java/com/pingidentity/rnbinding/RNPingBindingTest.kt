@@ -664,34 +664,6 @@ class RNPingBindingTest {
   }
 
   /**
-   * The extras mapper forwards a non-blank value under the clientError key.
-   */
-  @Test
-  fun clientErrorMapperForwardsNonBlankValue() {
-    var warned = false
-
-    val extras = BindingClientErrorMapper.extras("Timeout") { warned = true }
-
-    assertEquals(mapOf("clientError" to "Timeout"), extras)
-    assertFalse(warned)
-  }
-
-  /**
-   * The extras mapper returns nothing and warns once for null or blank values.
-   */
-  @Test
-  fun clientErrorMapperDropsMissingValueAndWarns() {
-    listOf(null, "", "   ").forEach { missing ->
-      val warnings = mutableListOf<String>()
-
-      val extras = BindingClientErrorMapper.extras(missing) { warnings.add(it) }
-
-      assertTrue(extras.isEmpty())
-      assertEquals(1, warnings.size)
-    }
-  }
-
-  /**
    * When the structured reject throws, the rejection falls back to the plain reject.
    */
   @Test

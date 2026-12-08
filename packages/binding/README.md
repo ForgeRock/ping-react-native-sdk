@@ -503,7 +503,7 @@ try {
 When a bind or sign ceremony fails after the native SDK has started it, the SDK records a
 `clientError` on the callback (`Abort`, `Timeout`, `Unsupported`, or `ClientNotRegistered`) and
 sends it to the server with the callback on the next `journey.next(...)`, so the AM tree can route
-on it. The same value is exp osed to your app as `BindingError.clientError`. It is the
+on it. The same value is exposed to your app as `BindingError.clientError`. It is the
 server-parity value and can intentionally disagree with `code`, the bridge-local classification.
 
 - `clientError === undefined` means the failure happened before the native ceremony started
@@ -529,6 +529,10 @@ Check `clientError`, not `code`, to interpret a failure: `code` can differ betwe
 for the same user action. `bindForJourney` rejections carry `clientError` the same way. Do not
 retry `signForJourney` on the same node and then call `next` after a successful retry: a previously
 stored `clientError` is not cleared on success.
+
+On iOS, dismissing the system biometric prompt during `bindForJourney` sends `Unsupported` instead
+of `Abort`: the native bind path does not reclassify the underlying JWT signing failure the way the
+sign path does. A cancel during signing sends `Abort` on both platforms.
 
 Possible `clientError` values by failure:
 

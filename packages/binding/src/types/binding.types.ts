@@ -391,22 +391,12 @@ export class BindingError extends PingError {
   static from(raw: unknown): BindingError {
     if (raw instanceof BindingError) return raw;
     const normalizedError = PingError.from(raw);
-    const rawRecord = raw as Record<string, unknown>;
-    const userInfo =
-      rawRecord?.userInfo && typeof rawRecord.userInfo === 'object'
-        ? (rawRecord.userInfo as Record<string, unknown>)
-        : null;
-    const clientError =
-      typeof userInfo?.clientError === 'string' &&
-      userInfo.clientError.trim().length > 0
-        ? userInfo.clientError
-        : undefined;
     const bindingError = new BindingError(
       normalizedError.message,
       normalizedError.code,
       normalizedError.type,
       normalizedError.status,
-      clientError,
+      PingError.clientErrorFrom(raw),
     );
     if (raw instanceof Error && raw.stack) bindingError.stack = raw.stack;
     return bindingError;

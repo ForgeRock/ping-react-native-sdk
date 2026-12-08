@@ -19,6 +19,7 @@ import com.pingidentity.device.binding.journey.DeviceSigningVerifierCallback
 import com.pingidentity.logger.NONE
 import com.pingidentity.logger.Logger
 import com.pingidentity.rncore.CoreRuntime
+import com.pingidentity.rncore.error.ClientErrorExtras
 import com.pingidentity.rncore.error.ErrorType
 import com.pingidentity.rncore.utils.launchBridge
 import kotlinx.coroutines.CompletableDeferred
@@ -137,8 +138,9 @@ object RNPingBindingCommon {
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
           // The native bind records the client error on the callback before returning the failure.
-          val extras = BindingClientErrorMapper.extras(callback.clientError) {
-            (resolvedLogger ?: Logger.NONE).w(it, null)
+          val extras = ClientErrorExtras.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(
+              "Device binding ceremony failed but the callback recorded no client error", null)
           }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_BIND_ERROR),
             error.localizedMessage ?: "Journey device binding callback execution failed.",
@@ -194,8 +196,9 @@ object RNPingBindingCommon {
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
           // The native sign records the client error on the callback before returning the failure.
-          val extras = BindingClientErrorMapper.extras(callback.clientError) {
-            (resolvedLogger ?: Logger.NONE).w(it, null)
+          val extras = ClientErrorExtras.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(
+              "Device binding ceremony failed but the callback recorded no client error", null)
           }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_SIGN_ERROR),
             error.localizedMessage ?: "Journey device signing callback execution failed.",

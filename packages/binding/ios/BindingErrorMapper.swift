@@ -100,7 +100,9 @@ extension RNPingBindingCommon {
     warn: (String) -> Void
   ) -> (error: GenericError, underlying: NSError) {
     let code = resolveBindingErrorCode(error, defaultCode: defaultCode)
-    let extras = BindingClientErrorMapper.extras(clientError: clientError(from: error), warn: warn)
+    let extras = ClientErrorExtras.extras(clientError: clientError(from: error)) {
+      warn("Device binding ceremony failed but the native SDK recorded no client error")
+    }
     return (
       GenericError(
         type: .bindingError,
@@ -108,7 +110,7 @@ extension RNPingBindingCommon {
         message: error.localizedDescription,
         extras: extras
       ),
-      BindingClientErrorMapper.underlying(error, extras: extras)
+      ClientErrorExtras.underlying(error, extras: extras)
     )
   }
 
