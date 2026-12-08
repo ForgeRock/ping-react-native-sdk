@@ -12,6 +12,9 @@ import PingLogger
 import React
 import RNPingCore
 
+private let clientErrorMissingWarning =
+  "FIDO DaVinci ceremony failed but the collector recorded no client error code"
+
 /// Thread-safe one-shot gate for process-wide registrations.
 ///
 /// - Note: `@unchecked Sendable` because the `registered` flag is guarded by `NSLock`,
@@ -572,10 +575,7 @@ public class RNPingFidoCommon: NSObject {
         // handleError inside register()'s own failure path); forwarded as the
         // clientError extra so apps can propagate it via next({collectors: []}).
         let extras = ClientErrorExtras.extras(clientError: collector.errorCode) {
-          collector.logger.w(
-            "FIDO DaVinci ceremony failed but the collector recorded no client error code",
-            error: nil
-          )
+          collector.logger.w(clientErrorMissingWarning, error: nil)
         }
         handlers.reject(
           GenericError(
@@ -674,10 +674,7 @@ public class RNPingFidoCommon: NSObject {
         // handleError inside authenticate()'s own failure path); forwarded as the
         // clientError extra so apps can propagate it via next({collectors: []}).
         let extras = ClientErrorExtras.extras(clientError: collector.errorCode) {
-          collector.logger.w(
-            "FIDO DaVinci ceremony failed but the collector recorded no client error code",
-            error: nil
-          )
+          collector.logger.w(clientErrorMissingWarning, error: nil)
         }
         handlers.reject(
           GenericError(

@@ -41,6 +41,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+private const val CLIENT_ERROR_MISSING_WARNING =
+  "FIDO DaVinci ceremony failed but the collector recorded no client error code"
+
 /**
  * Shared implementation for FIDO operations on Android.
  */
@@ -488,8 +491,7 @@ object RNPingFidoCommon {
           // handleError inside register()'s own onFailure); forwarded as the
           // clientError extra so apps can propagate it via next({collectors: []}).
           val extras = ClientErrorExtras.extras(collector.errorCode) {
-            collector.logger.w(
-              "FIDO DaVinci ceremony failed but the collector recorded no client error code", null)
+            collector.logger.w(CLIENT_ERROR_MISSING_WARNING, null)
           }
           rejectWithError(
             promise = promise,
@@ -564,8 +566,7 @@ object RNPingFidoCommon {
           // handleError inside authenticate()'s own onFailure); forwarded as the
           // clientError extra so apps can propagate it via next({collectors: []}).
           val extras = ClientErrorExtras.extras(collector.errorCode) {
-            collector.logger.w(
-              "FIDO DaVinci ceremony failed but the collector recorded no client error code", null)
+            collector.logger.w(CLIENT_ERROR_MISSING_WARNING, null)
           }
           if (isRecoverableFidoAuthenticationFailure(error)) {
             rejectWithError(
