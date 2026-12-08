@@ -103,6 +103,13 @@ jobs:
     uses: ./.github/workflows/build-and-test-ios.yml
     secrets: inherit
 
+  # Build both apps with the classic bridge (Old Architecture) on both platforms.
+  # The packages ship dual-architecture bridges; this gate fails when a classic
+  # entry point stops compiling or linking (e.g. missing podspec source files).
+  old-arch-build:
+    needs: js-unit-tests
+    uses: ./.github/workflows/build-old-arch.yml
+
   # Build Android APKs and upload as artifacts for BrowserStack E2E runs.
   browserstack-android-prep:
     needs: android-unit-tests
