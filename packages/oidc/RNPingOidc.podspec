@@ -30,6 +30,7 @@ Pod::Spec.new do |s|
   else
     s.source_files = [
       "ios/RNPingOidcClassic.mm",
+      "ios/RNPingOidcEventEmitterGate.mm",
       "ios/**/*.swift",
       "ios/**/*.h"
     ]
