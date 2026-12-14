@@ -101,11 +101,20 @@ export type JourneyConfig = {
    *
    * Validation throws an `argument_error` for: a non-plain-object value, a name
    * that is not a valid HTTP token, a non-string value, control characters in a
-   * value, names that differ only by case, and SDK-managed names
+   * value (U+0000 to U+001F except horizontal tab, and U+007F), names that differ only by case, and SDK-managed names
    * (`Accept-API-Version`, `Accept-Language`, `Content-Type`,
-   * `X-Requested-With`, `X-Requested-Platform`). The managed names are rejected
+   * `X-Requested-With`, `X-Requested-Platform`, and the session cookie name
+   * from `cookie`, `iPlanetDirectoryPro` by default). The managed names are rejected
    * because the native SDKs resolve a collision differently (Android appends a
    * second header, iOS replaces the existing one).
+   *
+   * Only printable ASCII values are encoded identically on both platforms.
+   * Android writes values UTF-8 encoded. iOS writes them as ISO-8859-1, so
+   * characters up to U+00FF (for example `é`) are sent as different bytes, and
+   * a value containing a character above U+00FF is cut off at that character.
+   *
+   * The SDK does not limit header size. Servers and proxies enforce their own
+   * limits and reject oversized headers, so keep values small.
    *
    * Do not put secrets or credentials (access tokens, passwords, API keys) in
    * these headers. Values are held in JS and native memory for the lifetime of

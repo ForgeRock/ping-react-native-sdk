@@ -266,10 +266,28 @@ describe('Journey JS API', () => {
     );
   });
 
+  it('allows a horizontal tab in a customHeaders value', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    const client = createJourneyClient({
+      serverUrl: 'https://example.com',
+      customHeaders: { 'x-a': 'one\ttwo' },
+    });
+
+    await client.init();
+
+    const payload = native.configureJourney.mock.calls[0][0];
+    expect(payload.customHeaders).toEqual({ 'x-a': 'one\ttwo' });
+  });
+
   it.each([
     ['non-object', 'x-a: b'],
     ['array', ['x-a']],
     ['null', null],
+    ['Map', new Map([['x-trace-id', 'abc']])],
+    ['Date', new Date()],
+    ['class instance', new (class Headers {})()],
     ['invalid token name', { 'bad name': 'v' }],
     ['empty name', { '': 'v' }],
     ['non-string value', { 'x-a': 1 }],
@@ -281,6 +299,8 @@ describe('Journey JS API', () => {
     ['protected Content-Type', { 'Content-Type': 'text/plain' }],
     ['protected X-Requested-With', { 'X-Requested-With': 'x' }],
     ['protected X-Requested-Platform', { 'x-requested-platform': 'x' }],
+    ['default session cookie name', { iPlanetDirectoryPro: 'token' }],
+    ['default session cookie name, other case', { ipLANETdirectorypro: 'x' }],
   ])('rejects invalid customHeaders: %s', async (_label, headers) => {
     const native = createNativeMock();
     const { createJourneyClient } = await loadModule(native);
@@ -292,6 +312,36 @@ describe('Journey JS API', () => {
       }),
     ).toThrow(/Invalid customHeaders/);
     expect(native.configureJourney).not.toHaveBeenCalled();
+  });
+
+  it('rejects a customHeaders name equal to the configured session cookie name', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    expect(() =>
+      createJourneyClient({
+        serverUrl: 'https://example.com',
+        cookie: 'AppSessionCookie',
+        customHeaders: { appsessioncookie: 'token' },
+      }),
+    ).toThrow(/session cookie/);
+    expect(native.configureJourney).not.toHaveBeenCalled();
+  });
+
+  it('allows the default cookie name as a custom header when cookie is overridden', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    const client = createJourneyClient({
+      serverUrl: 'https://example.com',
+      cookie: 'AppSessionCookie',
+      customHeaders: { iPlanetDirectoryPro: 'value' },
+    });
+
+    await client.init();
+
+    const payload = native.configureJourney.mock.calls[0][0];
+    expect(payload.customHeaders).toEqual({ iPlanetDirectoryPro: 'value' });
   });
 
   it('omits customHeaders from configureJourney when not provided', async () => {

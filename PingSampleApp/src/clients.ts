@@ -99,7 +99,12 @@ const journeyCustomHeaders: Record<string, string> | undefined = (() => {
       parsed &&
       typeof parsed === 'object' &&
       !Array.isArray(parsed) &&
-      Object.values(parsed).every(value => typeof value === 'string')
+      // An invalid header name would make createJourneyClient throw at module load, so warn and ignore instead.
+      Object.entries(parsed).every(
+        ([name, value]) =>
+          /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) &&
+          typeof value === 'string',
+      )
     ) {
       return parsed as Record<string, string>;
     }
