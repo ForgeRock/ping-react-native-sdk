@@ -7,6 +7,8 @@
 
 import XCTest
 import PingBinding
+import PingStorage
+import Security
 @testable import RNPingBinding
 
 @MainActor
@@ -575,7 +577,196 @@ final class RNPingBindingCommonTests: XCTestCase {
     XCTAssertNil(result.code, "deleteAllKeys should resolve when no keys are stored")
   }
 
+  // MARK: - Migration
+
+  func testParseMigrationOptionsDefaults() throws {
+    let parsed = try RNPingBindingCommon.parseMigrationOptions([:])
+    XCTAssertEqual(parsed.callId, "")
+    XCTAssertEqual(parsed.accessGroup, "")
+    XCTAssertNil(parsed.cleanupLegacyData)
+  }
+
+  func testParseMigrationOptionsFull() throws {
+    let parsed = try RNPingBindingCommon.parseMigrationOptions([
+      "callId": "migration-1-abc",
+      "accessGroup": "  TEAMID.com.myapp.shared  ",
+      "cleanupLegacyData": false,
+    ])
+    XCTAssertEqual(parsed.callId, "migration-1-abc")
+    XCTAssertEqual(parsed.accessGroup, "TEAMID.com.myapp.shared")
+    XCTAssertEqual(parsed.cleanupLegacyData, false)
+  }
+
+  func testParseMigrationOptionsNullValuesAreAbsent() throws {
+    let parsed = try RNPingBindingCommon.parseMigrationOptions([
+      "callId": NSNull(),
+      "accessGroup": NSNull(),
+      "cleanupLegacyData": NSNull(),
+    ])
+    XCTAssertEqual(parsed.callId, "")
+    XCTAssertEqual(parsed.accessGroup, "")
+    XCTAssertNil(parsed.cleanupLegacyData)
+  }
+
+  func testMigrateLegacyKeysRejectsInvalidCleanupType() async {
+    let result = await invokeMigrateLegacyKeys(
+      options: ["cleanupLegacyData": "false"],
+      config: [:]
+    )
+    XCTAssertFalse(result.resolved)
+    XCTAssertEqual(result.code, "BINDING_INVALID_CONFIG")
+    XCTAssertEqual(result.type, "argument_error")
+    XCTAssertTrue(result.message?.contains("boolean") == true)
+  }
+
+  func testMigrateLegacyKeysRejectsInvalidAccessGroupType() async {
+    let result = await invokeMigrateLegacyKeys(
+      options: ["accessGroup": true],
+      config: [:]
+    )
+    XCTAssertFalse(result.resolved)
+    XCTAssertEqual(result.code, "BINDING_INVALID_CONFIG")
+    XCTAssertTrue(result.message?.contains("string") == true)
+  }
+
+  func testMigrateLegacyKeysRejectsUnresolvedCustomStorage() async {
+    let result = await invokeMigrateLegacyKeys(
+      options: [:],
+      config: ["userKeyStorageId": "missing-migration-storage"]
+    )
+    XCTAssertFalse(result.resolved)
+    XCTAssertEqual(result.code, "BINDING_INVALID_CONFIG")
+    XCTAssertTrue(result.message?.contains("No registered") == true)
+  }
+
+  func testLegacyKeychainReadStatusPreservesAccessFailure() {
+    XCTAssertThrowsError(try RNPingBindingCommon.parseLegacyKeychainReadStatus(errSecMissingEntitlement)) { error in
+      guard let readError = error as? LegacyKeychainReadError else {
+        return XCTFail("Expected LegacyKeychainReadError, got \(error)")
+      }
+      XCTAssertEqual(readError.status, errSecMissingEntitlement)
+    }
+  }
+
+  func testLegacyKeychainReadStatusDistinguishesFoundAndMissing() throws {
+    XCTAssertTrue(try RNPingBindingCommon.parseLegacyKeychainReadStatus(errSecSuccess))
+    XCTAssertFalse(try RNPingBindingCommon.parseLegacyKeychainReadStatus(errSecItemNotFound))
+  }
+
+  func testMigrationReturnsNotNeededWhenNativeDoesNotWrite() async throws {
+    let destination = MemoryStorage<[UserKey]>()
+    let migrated = try await RNPingBindingCommon.executeMigration(destination: destination) { _ in }
+    XCTAssertFalse(migrated)
+  }
+
+  func testMigrationReturnsMigratedAfterNativeWritesKeys() async throws {
+    let destination = MemoryStorage<[UserKey]>()
+    let migrated = try await RNPingBindingCommon.executeMigration(destination: destination) { storage in
+      var keys = try await storage.get() ?? []
+      keys.append(UserKey(keyTag: "legacy-tag", userId: "user-1", username: "user", kid: "kid-1", authType: .none))
+      try await storage.save(item: keys)
+    }
+    XCTAssertTrue(migrated)
+    let storedKeys = try await destination.get()
+    XCTAssertEqual(storedKeys?.first?.userId, "user-1")
+  }
+
+  func testMapMigrationErrorNormalizesNoLegacyDataFound() {
+    let outcome = RNPingBindingCommon.mapMigrationError(.noLegacyDataFound)
+    guard case .notNeeded = outcome else {
+      return XCTFail("noLegacyDataFound must normalize to not-needed")
+    }
+  }
+
+  func testMapMigrationErrorNormalizesAlreadyMigrated() {
+    let outcome = RNPingBindingCommon.mapMigrationError(.alreadyMigrated)
+    guard case .notNeeded = outcome else {
+      return XCTFail("alreadyMigrated must normalize to not-needed")
+    }
+  }
+
+  func testMapMigrationErrorMapsFailuresToMigrationErrorCode() {
+    let underlying = NSError(domain: "test", code: 1)
+    let cases: [MigrationError] = [
+      .failedToReadLegacyKeys(underlying),
+      .failedToSaveKeys(underlying),
+      .failedToDeleteLegacyData(underlying),
+      .invalidLegacyData("corrupt JSON"),
+    ]
+    for error in cases {
+      guard case .failure(let code, let message) = RNPingBindingCommon.mapMigrationError(error) else {
+        return XCTFail("\(error) must map to a failure")
+      }
+      XCTAssertEqual(code, .migrationError)
+      XCTAssertFalse(message.isEmpty)
+    }
+  }
+
+  func testMigrationCoordinatorSerializesLegacyChecksAndNativeWrites() async throws {
+    actor StepRecorder {
+      var steps: [String] = []
+      func add(_ step: String) { steps.append(step) }
+      func all() -> [String] { steps }
+    }
+
+    let coordinator = LegacyMigrationCoordinator()
+    let recorder = StepRecorder()
+    let started = AsyncStream<Void>.makeStream()
+    let resume = AsyncStream<Void>.makeStream()
+
+    let first = Task {
+      try await coordinator.run {
+        await recorder.add("first-started")
+        started.continuation.yield()
+        for await _ in resume.stream { break }
+        await recorder.add("first-completed")
+        return true
+      }
+    }
+    for await _ in started.stream { break }
+    started.continuation.finish()
+
+    let second = Task {
+      try await coordinator.run {
+        await recorder.add("second-started")
+        await recorder.add("second-completed")
+        return false
+      }
+    }
+    await Task.yield()
+    resume.continuation.finish()
+
+    let firstResult = try await first.value
+    let secondResult = try await second.value
+    let steps = await recorder.all()
+    XCTAssertTrue(firstResult)
+    XCTAssertFalse(secondResult)
+    XCTAssertEqual(
+      steps,
+      ["first-started", "first-completed", "second-started", "second-completed"]
+    )
+  }
+
   // MARK: - Helpers
+
+  private func invokeMigrateLegacyKeys(
+    options: NSDictionary,
+    config: NSDictionary
+  ) async -> (resolved: Bool, code: String?, type: String?, message: String?) {
+    await withCheckedContinuation { continuation in
+      RNPingBindingCommon.migrateLegacyKeys(
+        options,
+        config: config,
+        resolver: { _ in
+          continuation.resume(returning: (true, nil, nil, nil))
+        },
+        rejecter: { code, message, error in
+          let type = (error as NSError?)?.userInfo["type"] as? String
+          continuation.resume(returning: (false, code, type, message))
+        }
+      )
+    }
+  }
 
   private func invokeGetAllKeys() async -> (resolved: Bool, code: String?) {
     await withCheckedContinuation { continuation in

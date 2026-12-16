@@ -63,6 +63,18 @@ internal fun parseStringOption(options: ReadableMap?, key: String): String? {
 }
 
 /**
+ * Reads a boolean value from [options] at [key].
+ * Returns null when the key is absent, null, or not a boolean.
+ */
+internal fun parseBooleanOption(options: ReadableMap?, key: String): Boolean? {
+  if (options == null || !options.hasKey(key) || options.isNull(key)) return null
+  return when (options.getType(key)) {
+    ReadableType.Boolean -> options.getBoolean(key)
+    else -> null
+  }
+}
+
+/**
  * Extracts the `claims` map from [options] as a flat `Map<String, Any>`.
  * Only string, number, and boolean leaf values are included; nested maps and arrays are ignored.
  * Returns an empty map when the field is absent or not a map.

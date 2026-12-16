@@ -59,9 +59,11 @@ module.exports = {
   devices: {
     simulator: {
       type: 'ios.simulator',
-      device: {
-        type: 'iPhone 16',
-      },
+      // Pin a fixed simulator (DETOX_DEVICE_ID) when testing persisted local
+      // migration data; otherwise use an available iPhone 16.
+      device: process.env.DETOX_DEVICE_ID
+        ? { id: process.env.DETOX_DEVICE_ID }
+        : { type: 'iPhone 16' },
     },
     emulator: {
       type: 'android.emulator',

@@ -58,6 +58,26 @@ internal fun createJourneyResultPayload(type: String): com.facebook.react.bridge
   JsonBridgeMapper.encodeJsonObject(buildJsonObject { put("type", JsonPrimitive(type)) })
 
 /**
+ * Rejects a fulfilled native signing result when the callback reports a client error.
+ *
+ * The native callback can catch an authentication or signing failure and return a fulfilled
+ * result with an empty JWS. In that case, its clientError contains the failure instead.
+ *
+ * @param promise The React Native promise to reject for a failed signing operation.
+ * @param clientError The native callback's client-facing error value.
+ * @return True when a non-blank client error was rejected, otherwise false.
+ */
+internal fun rejectSignClientError(promise: Promise, clientError: String): Boolean {
+  val error = clientError.takeIf { it.isNotBlank() } ?: return false
+  rejectWithError(
+    promise,
+    BindingErrorCodes.BINDING_SIGN_ERROR,
+    "Native device signing failed with client error: $error",
+  )
+  return true
+}
+
+/**
  * Returns true when [error] represents a user-initiated cancellation that should map to
  * [BindingErrorCodes.BINDING_CANCELLED] rather than a generic bind/sign failure.
  *

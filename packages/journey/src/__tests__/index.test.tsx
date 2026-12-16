@@ -423,6 +423,16 @@ describe('Journey JS API', () => {
     });
   });
 
+  it('normalizes omitted start options to an empty object', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+    const client = createJourneyClient({ serverUrl: 'https://example.com' });
+
+    await client.start('Login');
+
+    expect(native.start).toHaveBeenCalledWith('journey-id-1', 'Login', {});
+  });
+
   it('throws argument error when start journey name is empty', async () => {
     const { createJourneyClient } = await loadModule(createNativeMock());
     const client = createJourneyClient({ serverUrl: 'https://example.com' });
@@ -478,7 +488,7 @@ describe('Journey JS API', () => {
     );
   });
 
-  it('passes no options to native startBackchannel when omitted', async () => {
+  it('passes empty options to native startBackchannel when omitted', async () => {
     const native = createNativeMock();
     const { createJourneyClient } = await loadModule(native);
     const client = createJourneyClient({ serverUrl: 'https://example.com' });
@@ -490,7 +500,7 @@ describe('Journey JS API', () => {
     expect(native.startBackchannel).toHaveBeenCalledWith(
       'journey-id-1',
       'https://tenant.example.com/am/UI/Login?authIndexType=transaction&authIndexValue=abc-123',
-      undefined,
+      {},
     );
   });
 

@@ -312,7 +312,7 @@ describe('@ping-identity/rn-journey — integration', () => {
       expect(mock.startBackchannel).toHaveBeenCalledWith(
         'journey-id-mock',
         'https://openam.example.com/am/UI/Login?authIndexType=transaction&authIndexValue=abc-123',
-        undefined,
+        {},
       );
     });
 

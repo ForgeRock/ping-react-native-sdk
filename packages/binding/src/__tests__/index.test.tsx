@@ -9,9 +9,17 @@ import {
   getAllKeys,
   deleteKey,
   deleteAllKeys,
+  migrateLegacyKeys,
   BindingError,
 } from '../index';
 import { PingError } from '@ping-identity/rn-types';
+import type { BindingUserKeyStorageHandle } from '@ping-identity/rn-types';
+import { DeviceEventEmitter } from 'react-native';
+import type {
+  BindingConfig,
+  BindingMigrationOptions,
+  UserKeyStorage,
+} from '../index';
 
 jest.mock('react-native', () => ({
   DeviceEventEmitter: {
@@ -29,15 +37,33 @@ jest.mock('../NativeRNPingBinding', () => ({
   toNativeConfigOptions: jest.fn((options) => options),
   toNativeBindOptions: jest.fn((options) => options),
   toNativeSignOptions: jest.fn((options) => options),
+  toNativeMigrationOptions: jest.fn((options) => options),
   fromNativeJourneyResult: jest.fn((result) => result),
   fromNativeUserKeys: jest.fn((result) => result),
+  fromNativeMigrationResult: jest.fn((result) => result),
 }));
 
 import { getNativeModule } from '../NativeRNPingBinding';
 
+const sharedStorageHandle = {
+  id: 'binding-storage-1',
+  kind: 'binding_user_key_storage',
+} as BindingUserKeyStorageHandle;
+
 describe('Binding API', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('accepts shared storage handles in client and migration configs at compile time', () => {
+    const clientConfig: BindingConfig = {
+      userKeyStorage: sharedStorageHandle satisfies UserKeyStorage,
+    };
+    const migrationOptions: BindingMigrationOptions = {
+      userKeyStorage: sharedStorageHandle satisfies UserKeyStorage,
+    };
+
+    expect(clientConfig.userKeyStorage).toBe(migrationOptions.userKeyStorage);
   });
 
   it('createBindingClient returns operations that forward to native', async () => {
@@ -324,10 +350,7 @@ describe('Binding API', () => {
     });
     const journey = { getId: jest.fn().mockResolvedValue('journey-123') };
     const client = createBindingClient({
-      userKeyStorage: {
-        id: 'binding-storage-1',
-        kind: 'binding_user_key_storage',
-      } as never,
+      userKeyStorage: sharedStorageHandle,
     });
 
     await client.bindForJourney(journey);
@@ -478,6 +501,212 @@ describe('Binding API', () => {
       const err = await deleteAllKeys().catch((e) => e);
       expect(err).toBeInstanceOf(BindingError);
       expect(err.code).toBe('BINDING_KEY_DELETE_ERROR');
+    });
+  });
+
+  describe('migrateLegacyKeys', () => {
+    it('forwards options and resolved config to native', async () => {
+      const migrateNative = jest.fn().mockResolvedValue({ type: 'not-needed' });
+      (getNativeModule as jest.Mock).mockReturnValue({
+        migrateLegacyKeys: migrateNative,
+      });
+
+      const result = await migrateLegacyKeys({
+        accessGroup: 'TEAMID.com.myapp.shared',
+        cleanupLegacyData: false,
+      });
+
+      expect(result).toEqual({ type: 'not-needed' });
+      expect(migrateNative).toHaveBeenCalledWith(
+        {
+          callId: expect.any(String),
+          accessGroup: 'TEAMID.com.myapp.shared',
+          cleanupLegacyData: false,
+        },
+        {
+          loggerId: undefined,
+          userKeyStorageId: undefined,
+        },
+      );
+    });
+
+    it('forwards userKeyStorage id and logger id to native', async () => {
+      const migrateNative = jest.fn().mockResolvedValue({
+        type: 'migrated',
+        message: 'Migration completed successfully',
+      });
+      (getNativeModule as jest.Mock).mockReturnValue({
+        migrateLegacyKeys: migrateNative,
+      });
+      const logger = {
+        nativeHandle: { id: 'logger-9' },
+        changeLevel: jest.fn(),
+        debug: jest.fn(),
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+      };
+
+      const result = await migrateLegacyKeys({
+        logger,
+        userKeyStorage: {
+          id: 'binding-storage-1',
+          kind: 'binding_user_key_storage',
+        } as never,
+      });
+
+      expect(result).toEqual({
+        type: 'migrated',
+        message: 'Migration completed successfully',
+      });
+      expect(migrateNative).toHaveBeenCalledWith(
+        expect.objectContaining({ callId: expect.any(String) }),
+        {
+          loggerId: 'logger-9',
+          userKeyStorageId: 'binding-storage-1',
+        },
+      );
+    });
+
+    it('omits accessGroup and cleanupLegacyData when absent', async () => {
+      const migrateNative = jest.fn().mockResolvedValue({ type: 'not-needed' });
+      (getNativeModule as jest.Mock).mockReturnValue({
+        migrateLegacyKeys: migrateNative,
+      });
+
+      await migrateLegacyKeys();
+
+      expect(migrateNative).toHaveBeenCalledWith(
+        { callId: expect.any(String) },
+        {
+          loggerId: undefined,
+          userKeyStorageId: undefined,
+        },
+      );
+    });
+
+    it('normalizes a blank logger id to undefined', async () => {
+      const migrateNative = jest.fn().mockResolvedValue({ type: 'not-needed' });
+      (getNativeModule as jest.Mock).mockReturnValue({
+        migrateLegacyKeys: migrateNative,
+      });
+
+      await migrateLegacyKeys({
+        logger: {
+          nativeHandle: { id: '   ' },
+          changeLevel: jest.fn(),
+          debug: jest.fn(),
+          info: jest.fn(),
+          warn: jest.fn(),
+          error: jest.fn(),
+        },
+      });
+
+      expect(migrateNative).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({ loggerId: undefined }),
+      );
+    });
+
+    it('subscribes before the native call and filters events by callId', async () => {
+      const listeners: Array<(event: unknown) => void> = [];
+      const remove = jest.fn(() => {
+        listeners.length = 0;
+      });
+      (DeviceEventEmitter.addListener as jest.Mock).mockImplementation(
+        (_event: unknown, handler: (event: unknown) => void) => {
+          listeners.push(handler);
+          return { remove };
+        },
+      );
+
+      let resolveNative: (value: unknown) => void;
+      const migrateNative = jest.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveNative = resolve;
+          }),
+      );
+      (getNativeModule as jest.Mock).mockReturnValue({
+        migrateLegacyKeys: migrateNative,
+      });
+
+      const onProgress = jest.fn();
+      const promise = migrateLegacyKeys({ onProgress });
+
+      // Subscription must exist before the native call is made.
+      expect(DeviceEventEmitter.addListener).toHaveBeenCalledTimes(1);
+      expect(listeners).toHaveLength(1);
+      const emit = (event: unknown) => listeners[0]?.(event);
+
+      const captured = (
+        migrateNative.mock.calls as unknown as Array<[{ callId: string }]>
+      )[0]?.[0];
+      expect(captured).toBeDefined();
+      const callId = captured!.callId;
+      // Events for another call are filtered out.
+      emit({ callId: 'other-call', status: 'started' });
+      expect(onProgress).not.toHaveBeenCalled();
+      // Matching events are forwarded.
+      emit({ callId, status: 'started' });
+      emit({
+        callId,
+        status: 'in-progress',
+        currentStep: 1,
+        totalSteps: 3,
+      });
+      expect(onProgress).toHaveBeenCalledTimes(2);
+
+      resolveNative!({ type: 'migrated', message: 'done' });
+      await expect(promise).resolves.toEqual({
+        type: 'migrated',
+        message: 'done',
+      });
+      // Subscription removed after settlement.
+      expect(remove).toHaveBeenCalledTimes(1);
+      // Late events after settlement are not forwarded.
+      emit({ callId, status: 'success' });
+      expect(onProgress).toHaveBeenCalledTimes(2);
+    });
+
+    it('removes the subscription when native rejects', async () => {
+      const listeners: Array<(event: unknown) => void> = [];
+      const remove = jest.fn(() => {
+        listeners.length = 0;
+      });
+      (DeviceEventEmitter.addListener as jest.Mock).mockImplementation(
+        (_event: unknown, handler: (event: unknown) => void) => {
+          listeners.push(handler);
+          return { remove };
+        },
+      );
+      const nativeError = {
+        error: 'BINDING_MIGRATION_ERROR',
+        type: 'binding_error',
+        message: 'migration failed',
+      };
+      (getNativeModule as jest.Mock).mockReturnValue({
+        migrateLegacyKeys: jest.fn().mockRejectedValue(nativeError),
+      });
+
+      const err = await migrateLegacyKeys({
+        onProgress: jest.fn(),
+      }).catch((e) => e);
+      expect(err).toBeInstanceOf(BindingError);
+      expect(err.code).toBe('BINDING_MIGRATION_ERROR');
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(listeners).toHaveLength(0);
+    });
+
+    it('does not subscribe when onProgress is omitted', async () => {
+      const migrateNative = jest.fn().mockResolvedValue({ type: 'not-needed' });
+      (getNativeModule as jest.Mock).mockReturnValue({
+        migrateLegacyKeys: migrateNative,
+      });
+
+      await migrateLegacyKeys();
+
+      expect(DeviceEventEmitter.addListener).not.toHaveBeenCalled();
     });
   });
 });

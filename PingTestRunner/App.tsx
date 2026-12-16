@@ -42,6 +42,9 @@ const DeviceProfileScenario = React.lazy(
 const StorageScenario = React.lazy(() => import('./scenarios/StorageScenario'));
 const LoggerScenario = React.lazy(() => import('./scenarios/LoggerScenario'));
 const BrowserScenario = React.lazy(() => import('./scenarios/BrowserScenario'));
+const BindingMigrationScenario = React.lazy(
+  () => import('./scenarios/BindingMigrationScenario'),
+);
 const UseJourneyScenario = React.lazy(
   () => import('./scenarios/UseJourneyScenario'),
 );
@@ -93,6 +96,8 @@ function ScenarioContent(): React.JSX.Element {
       return <UseJourneyScenario />;
     case 'recaptcha':
       return <RecaptchaScenario />;
+    case 'binding-migration':
+      return <BindingMigrationScenario />;
     case 'journey-backchannel':
       return <BackchannelScenario />;
     case 'use-oidc':

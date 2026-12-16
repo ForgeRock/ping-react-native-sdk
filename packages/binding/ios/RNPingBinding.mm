@@ -147,6 +147,14 @@ RCT_EXPORT_MODULE()
   [RNPingBindingImpl deleteAllKeys:resolve rejecter:reject];
 }
 
+- (void)migrateLegacyKeys:(NSDictionary *)options
+                  config:(NSDictionary *)config
+                 resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject
+{
+  [RNPingBindingImpl migrateLegacyKeys:options config:config resolve:resolve rejecter:reject];
+}
+
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
     (const facebook::react::ObjCTurboModule::InitParams &)params
 {

@@ -18,17 +18,32 @@ import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
 import com.pingidentity.device.binding.UserKey
 import com.pingidentity.device.binding.UserKeysStorage
+import com.pingidentity.device.binding.authenticator.AppPinConfig
 import com.pingidentity.device.binding.authenticator.DeviceBindingAuthenticationType
 import com.pingidentity.device.binding.authenticator.exception.BiometricAuthenticationException
+import com.pingidentity.android.ContextProvider
+import com.pingidentity.device.binding.migration.LegacyEncryptedFileKeyStore
+import com.pingidentity.migration.ExecutionContext
+import com.pingidentity.migration.Migration
+import com.pingidentity.migration.MigrationProgress
+import com.pingidentity.migration.MigrationStepResult
+import com.pingidentity.storage.MemoryStorage
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import java.io.ByteArrayInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
@@ -57,15 +72,24 @@ class RNPingBindingTest {
 
   @Before
   fun setUp() {
+    Dispatchers.setMain(UnconfinedTestDispatcher())
+    RNPingBindingCommon.invalidate()
     runCatching { SoLoader.init(RuntimeEnvironment.getApplication(), false) }
     runCatching { NativeLoader.init(SystemDelegate()) }
+    runCatching { ContextProvider.init(RuntimeEnvironment.getApplication()) }
     RNPingBindingCommon.foregroundActivityProvider = { true }
-    Dispatchers.setMain(UnconfinedTestDispatcher())
+    val storage = mockk<UserKeysStorage>()
+    coEvery { storage.findAll() } returns emptyList()
+    injectUserKeysStorage(storage)
   }
 
   @After
   fun tearDown() {
+    RNPingBindingCommon.invalidate()
     RNPingBindingCommon.foregroundActivityProvider = { true }
+    RNPingBindingCommon.migrationProvider = { LegacyBindingMigration.migration }
+    RNPingBindingCommon.migrationEventEmitter = null
+    unmockkConstructor(LegacyEncryptedFileKeyStore::class, AppPinConfig::class)
     Dispatchers.resetMain()
   }
 
@@ -315,6 +339,30 @@ class RNPingBindingTest {
 
     assertTrue(promise.await(timeoutMs = 5_000))
     assertEquals(BindingErrorCodes.BINDING_UI_UNAVAILABLE, promise.rejectedCode)
+  }
+
+  /**
+   * Ensures a fulfilled native sign result with a client error rejects the JS promise.
+   */
+  @Test
+  fun signClientErrorRejectsFulfilledNativeResult() {
+    val promise = TestPromise()
+
+    assertTrue(rejectSignClientError(promise, "Timeout"))
+
+    assertEquals(BindingErrorCodes.BINDING_SIGN_ERROR, promise.rejectedCode)
+    assertEquals("Native device signing failed with client error: Timeout", promise.rejectedMessage)
+  }
+
+  /**
+   * Ensures an empty native client error does not reject successful signing.
+   */
+  @Test
+  fun blankSignClientErrorDoesNotReject() {
+    val promise = TestPromise()
+
+    assertFalse(rejectSignClientError(promise, " "))
+    assertNull(promise.rejectedCode)
   }
 
   // MARK: - PIN collector bridge
@@ -885,6 +933,520 @@ class RNPingBindingTest {
     assertEquals(0, array.size())
   }
 
+  // MARK: - Legacy key migration
+
+  /**
+   * migrateLegacyKeys rejects accessGroup with BINDING_INVALID_CONFIG (iOS-only option).
+   */
+  @Test
+  fun migrateLegacyKeys_rejectsAccessGroupOnAndroid() {
+    var migrationProviderInvocations = 0
+    RNPingBindingCommon.migrationProvider = {
+      migrationProviderInvocations++
+      Migration { step("Check legacy data") { MigrationStepResult.ABORT } }
+    }
+    val options = JavaOnlyMap().apply { putString("accessGroup", "TEAMID.shared") }
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(options, JavaOnlyMap(), promise)
+
+    assertEquals("BINDING_INVALID_CONFIG", promise.rejectedCode)
+    assertEquals(0, migrationProviderInvocations)
+  }
+
+  /**
+   * migrateLegacyKeys rejects a non-string accessGroup before invoking native migration.
+   */
+  @Test
+  fun migrateLegacyKeys_rejectsNonStringAccessGroupBeforeMigration() {
+    var migrationProviderInvocations = 0
+    RNPingBindingCommon.migrationProvider = {
+      migrationProviderInvocations++
+      Migration { step("Check legacy data") { MigrationStepResult.ABORT } }
+    }
+    val options = JavaOnlyMap().apply { putBoolean("accessGroup", false) }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.migrateLegacyKeys(options, JavaOnlyMap(), promise)
+
+    assertEquals("BINDING_INVALID_CONFIG", promise.rejectedCode)
+    assertEquals("argument_error", promise.rejectedUserInfo?.getString("type"))
+    assertEquals(0, migrationProviderInvocations)
+  }
+
+  /**
+   * migrateLegacyKeys rejects cleanupLegacyData=false with BINDING_INVALID_CONFIG
+   * (Android always cleans up legacy data).
+   */
+  @Test
+  fun migrateLegacyKeys_rejectsCleanupLegacyDataFalseOnAndroid() {
+    var migrationProviderInvocations = 0
+    RNPingBindingCommon.migrationProvider = {
+      migrationProviderInvocations++
+      Migration { step("Check legacy data") { MigrationStepResult.ABORT } }
+    }
+    val options = JavaOnlyMap().apply { putBoolean("cleanupLegacyData", false) }
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(options, JavaOnlyMap(), promise)
+
+    assertEquals("BINDING_INVALID_CONFIG", promise.rejectedCode)
+    assertEquals(0, migrationProviderInvocations)
+  }
+
+  /**
+   * migrateLegacyKeys rejects a string cleanupLegacyData value before invoking native migration.
+   */
+  @Test
+  fun migrateLegacyKeys_rejectsNonBooleanCleanupLegacyDataBeforeMigration() {
+    var migrationProviderInvocations = 0
+    RNPingBindingCommon.migrationProvider = {
+      migrationProviderInvocations++
+      Migration { step("Check legacy data") { MigrationStepResult.ABORT } }
+    }
+    val options = JavaOnlyMap().apply { putString("cleanupLegacyData", "false") }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.migrateLegacyKeys(options, JavaOnlyMap(), promise)
+
+    assertEquals("BINDING_INVALID_CONFIG", promise.rejectedCode)
+    assertEquals("argument_error", promise.rejectedUserInfo?.getString("type"))
+    assertEquals(0, migrationProviderInvocations)
+  }
+
+  /**
+   * migrateLegacyKeys rejects userKeyStorageId with BINDING_INVALID_CONFIG
+   * (Android always migrates into the default user key storage).
+   */
+  @Test
+  fun migrateLegacyKeys_rejectsUserKeyStorageIdOnAndroid() {
+    val config = JavaOnlyMap().apply { putString("userKeyStorageId", "storage-1") }
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), config, promise)
+
+    assertEquals("BINDING_INVALID_CONFIG", promise.rejectedCode)
+  }
+
+  /**
+   * migrateLegacyKeys resolves not-needed when the migration aborts at step 1
+   * (no legacy data), emitting the full event sequence.
+   */
+  @Test
+  fun migrateLegacyKeys_resolvesNotNeededWhenStep1Aborts() {
+    val events = installMigrationEventRecorder()
+    val migration = Migration {
+      step("Check legacy data") { MigrationStepResult.ABORT }
+    }
+    RNPingBindingCommon.migrationProvider = { migration }
+
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(
+      JavaOnlyMap().apply { putString("callId", "call-1") },
+      JavaOnlyMap(),
+      promise,
+    )
+    promise.await()
+
+    val result = promise.resolvedValue as WritableMap
+    assertEquals("not-needed", result.getString("type"))
+    assertFalse(result.hasKey("message"))
+    assertEquals(
+      listOf("started", "in-progress", "step-completed", "success"),
+      events.map { it.getString("status") ?: "" },
+    )
+  }
+
+  /**
+   * A flow that reaches the key step but writes no keys must not report migrated.
+   */
+  @Test
+  fun migrateLegacyKeys_resolvesNotNeededWhenAbortedKeyStepWritesNoKeys() {
+    val migration = Migration {
+      step("Check legacy data") { MigrationStepResult.CONTINUE }
+      step("Migrate user keys") { MigrationStepResult.ABORT }
+    }
+    RNPingBindingCommon.migrationProvider = { migration }
+
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(
+      JavaOnlyMap().apply { putString("callId", "call-2") },
+      JavaOnlyMap(),
+      promise,
+    )
+    assertTrue("migration should settle", promise.await())
+
+    val result = promise.resolvedValue as WritableMap
+    assertEquals("not-needed", result.getString("type"))
+    assertFalse(result.hasKey("message"))
+  }
+
+  /**
+   * An actual new destination user ID identifies a successful migration and
+   * retains the native success message.
+   */
+  @Test
+  fun migrateLegacyKeys_resolvesMigratedWhenDestinationGainsUserKey() {
+    val storage = mockk<UserKeysStorage>()
+    coEvery { storage.findAll() } returnsMany listOf(
+      emptyList<UserKey>(),
+      listOf(migrationTestKey()),
+    )
+    injectUserKeysStorage(storage)
+    val migration = Migration {
+      step("Check legacy data") { MigrationStepResult.CONTINUE }
+      step("Migrate user keys") { MigrationStepResult.CONTINUE }
+    }
+    RNPingBindingCommon.migrationProvider = { migration }
+
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(
+      JavaOnlyMap().apply { putString("callId", "call-new-key") },
+      JavaOnlyMap(),
+      promise,
+    )
+    assertTrue("migration should settle", promise.await())
+
+    val result = promise.resolvedValue as WritableMap
+    assertEquals("migrated", result.getString("type"))
+    assertEquals("Migration completed successfully", result.getString("message"))
+  }
+
+  /**
+   * A new explicit migration after a completed attempt inspects current legacy
+   * storage rather than returning a stale completed result.
+   */
+  @Test
+  fun migrateLegacyKeys_startsFreshAttemptAfterCompletedAttempt() {
+    var migrationInvocations = 0
+    val storage = mockk<UserKeysStorage>()
+    coEvery { storage.findAll() } returnsMany listOf(
+      emptyList<UserKey>(),
+      emptyList<UserKey>(),
+      emptyList<UserKey>(),
+      listOf(migrationTestKey()),
+    )
+    injectUserKeysStorage(storage)
+    RNPingBindingCommon.migrationProvider = {
+      migrationInvocations++
+      Migration { step("Inspect legacy data") { MigrationStepResult.ABORT } }
+    }
+
+    val first = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), first)
+    assertTrue("first attempt should settle", first.await())
+    assertEquals("not-needed", (first.resolvedValue as WritableMap).getString("type"))
+
+    val second = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), second)
+    assertTrue("new explicit attempt should settle", second.await())
+    assertEquals("migrated", (second.resolvedValue as WritableMap).getString("type"))
+    assertEquals(2, migrationInvocations)
+  }
+
+  /** A missing App PIN file fails before the following metadata step can run. */
+  @Test
+  fun appPinMigrationStep_missingLegacyFileRejectsBeforeMetadataStep() = runBlocking {
+    var metadataStepExecuted = false
+    val migration = Migration {
+      step("Load legacy keys") {
+        state["keys"] = listOf(migrationTestAppPinKey())
+        MigrationStepResult.CONTINUE
+      }
+      step(LegacyBindingMigration.appPinMigrationStep)
+      step("Migrate metadata") {
+        metadataStepExecuted = true
+        MigrationStepResult.CONTINUE
+      }
+    }
+
+    val progress = migration.migrate(RuntimeEnvironment.getApplication()).toList()
+
+    assertTrue(progress.any { it is MigrationProgress.Error })
+    assertFalse(progress.any { it is MigrationProgress.Success })
+    assertFalse(metadataStepExecuted)
+  }
+
+  /** App PIN bytes are saved to the same destination encoding used by the native SDK. */
+  @Test
+  fun appPinMigrationStep_savesLegacyCredentialBeforeMetadataCleanup() = runBlocking {
+    val bytes = byteArrayOf(1, 2, 3, 4)
+    val destination = MemoryStorage<ByteArray>()
+    mockkConstructor(LegacyEncryptedFileKeyStore::class)
+    mockkConstructor(AppPinConfig::class)
+    every { anyConstructed<LegacyEncryptedFileKeyStore>().exist(any()) } returns true
+    every { anyConstructed<LegacyEncryptedFileKeyStore>().getInputStream(any()) } answers {
+      ByteArrayInputStream(bytes)
+    }
+    every { anyConstructed<LegacyEncryptedFileKeyStore>().delete(any()) } answers { Unit }
+    every { anyConstructed<AppPinConfig>().storage() } returns destination
+
+    val result = LegacyBindingMigration.appPinMigrationStep.execute(
+      appPinExecutionContext(migrationTestAppPinKey())
+    )
+
+    assertEquals(MigrationStepResult.CONTINUE, result)
+    assertArrayEquals(bytes, destination.get())
+  }
+
+  /** A retry can use a credential written before the metadata step failed. */
+  @Test
+  fun appPinMigrationStep_allowsRetryUsingAlreadyMigratedCredential() = runBlocking {
+    val bytes = byteArrayOf(4, 3, 2, 1)
+    val destination = MemoryStorage<ByteArray>()
+    destination.save(bytes)
+    mockkConstructor(LegacyEncryptedFileKeyStore::class)
+    mockkConstructor(AppPinConfig::class)
+    every { anyConstructed<LegacyEncryptedFileKeyStore>().exist(any()) } returns false
+    every { anyConstructed<LegacyEncryptedFileKeyStore>().delete(any()) } answers { Unit }
+    every { anyConstructed<AppPinConfig>().storage() } returns destination
+
+    val result = LegacyBindingMigration.appPinMigrationStep.execute(
+      appPinExecutionContext(migrationTestAppPinKey())
+    )
+
+    assertEquals(MigrationStepResult.CONTINUE, result)
+    assertArrayEquals(bytes, destination.get())
+  }
+
+  /**
+   * Startup and explicit bridge operations share one native migration, and
+   * bind/sign cannot proceed while that attempt is paused.
+   */
+  @Test
+  fun bindAndSign_waitForSharedStartupMigration() {
+    val started = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    var migrationInvocations = 0
+    RNPingBindingCommon.migrationProvider = {
+      migrationInvocations++
+      Migration {
+        step("Paused migration") {
+          started.complete(Unit)
+          release.await()
+          MigrationStepResult.ABORT
+        }
+      }
+    }
+    RNPingBindingCommon.startLegacyMigration(RuntimeEnvironment.getApplication())
+    runBlocking { withTimeout(2_000) { started.await() } }
+
+    val bindPromise = TestPromise()
+    val signPromise = TestPromise()
+    RNPingBindingCommon.bindForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), bindPromise)
+    RNPingBindingCommon.signForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), signPromise)
+    assertFalse("bind must await migration", bindPromise.await(100))
+    assertFalse("sign must await migration", signPromise.await(100))
+
+    release.complete(Unit)
+    assertTrue("bind should continue after migration", bindPromise.await())
+    assertTrue("sign should continue after migration", signPromise.await())
+    assertEquals("BINDING_CALLBACK_NOT_FOUND", bindPromise.rejectedCode)
+    assertEquals("BINDING_CALLBACK_NOT_FOUND", signPromise.rejectedCode)
+    assertEquals(1, migrationInvocations)
+  }
+
+  /**
+   * A failed shared migration can be retried. Existing callers receive the first
+   * failure, and later operations proceed only after the new attempt succeeds.
+   */
+  @Test
+  fun migrateLegacyKeys_retriesAfterSharedMigrationFailure() {
+    val started = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    var migrationInvocations = 0
+    val storage = mockk<UserKeysStorage>()
+    coEvery { storage.findAll() } returnsMany listOf(
+      emptyList<UserKey>(),
+      emptyList<UserKey>(),
+      listOf(migrationTestKey()),
+    )
+    injectUserKeysStorage(storage)
+    RNPingBindingCommon.migrationProvider = {
+      migrationInvocations++
+      Migration {
+        step("Paused failing migration") {
+          started.complete(Unit)
+          release.await()
+          throw IllegalStateException("temporary storage failure")
+        }
+      }
+    }
+    RNPingBindingCommon.startLegacyMigration(RuntimeEnvironment.getApplication())
+    runBlocking { withTimeout(2_000) { started.await() } }
+
+    val firstMigration = TestPromise()
+    val firstBind = TestPromise()
+    val firstSign = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), firstMigration)
+    RNPingBindingCommon.bindForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), firstBind)
+    RNPingBindingCommon.signForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), firstSign)
+    assertFalse("first migration must remain paused", firstMigration.await(100))
+    release.complete(Unit)
+    assertTrue(firstMigration.await())
+    assertTrue(firstBind.await())
+    assertTrue(firstSign.await())
+    assertEquals("BINDING_MIGRATION_ERROR", firstMigration.rejectedCode)
+    assertTrue(firstMigration.rejectedMessage!!.contains("temporary storage failure"))
+    assertTrue(firstBind.rejectedMessage!!.contains("temporary storage failure"))
+    assertTrue(firstSign.rejectedMessage!!.contains("temporary storage failure"))
+    assertEquals(1, migrationInvocations)
+
+    RNPingBindingCommon.migrationProvider = {
+      migrationInvocations++
+      Migration { step("Successful retry") { MigrationStepResult.CONTINUE } }
+    }
+    val retry = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), retry)
+    assertTrue("retry should settle", retry.await())
+    assertEquals("migrated", (retry.resolvedValue as WritableMap).getString("type"))
+    assertEquals(2, migrationInvocations)
+
+    val bind = TestPromise()
+    val sign = TestPromise()
+    val keys = TestPromise()
+    RNPingBindingCommon.bindForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), bind)
+    RNPingBindingCommon.signForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), sign)
+    RNPingBindingCommon.getAllKeys(keys)
+    assertTrue(bind.await())
+    assertTrue(sign.await())
+    assertTrue(keys.await())
+    assertEquals("BINDING_CALLBACK_NOT_FOUND", bind.rejectedCode)
+    assertEquals("BINDING_CALLBACK_NOT_FOUND", sign.rejectedCode)
+    assertEquals(1, (keys.resolvedValue as ReadableArray).size())
+    assertEquals("successful outcome must stay cached", 2, migrationInvocations)
+  }
+
+  /**
+   * Module invalidation cancels native migration and permits subsequent bridge
+   * operations to run in fresh scopes.
+   */
+  @Test
+  fun bridgeInvalidation_cancelsMigrationAndRecreatesScopes() {
+    val started = CompletableDeferred<Unit>()
+    val cancelled = CompletableDeferred<Unit>()
+    RNPingBindingCommon.migrationProvider = {
+      Migration {
+        step("Paused migration") {
+          started.complete(Unit)
+          try {
+            awaitCancellation()
+          } finally {
+            cancelled.complete(Unit)
+          }
+        }
+      }
+    }
+    RNPingBindingCommon.startLegacyMigration(RuntimeEnvironment.getApplication())
+    runBlocking { withTimeout(2_000) { started.await() } }
+    RNPingBindingCommon.invalidate()
+    runBlocking { withTimeout(2_000) { cancelled.await() } }
+
+    RNPingBindingCommon.migrationProvider = {
+      Migration { step("Replacement migration") { MigrationStepResult.ABORT } }
+    }
+    val promise = TestPromise()
+    RNPingBindingCommon.getAllKeys(promise)
+    assertTrue("replacement scope must accept work", promise.await())
+    assertEquals(0, (promise.resolvedValue as ReadableArray).size())
+  }
+
+  /**
+   * migrateLegacyKeys rejects with BINDING_MIGRATION_ERROR when a step throws,
+   * and emits an error progress event carrying the callId.
+   */
+  @Test
+  fun migrateLegacyKeys_rejectsWithMigrationErrorWhenStepThrows() {
+    val events = installMigrationEventRecorder()
+    val migration = Migration {
+      step("Failing step") { throw IllegalStateException("boom") }
+    }
+    RNPingBindingCommon.migrationProvider = { migration }
+
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(
+      JavaOnlyMap().apply { putString("callId", "call-3") },
+      JavaOnlyMap(),
+      promise,
+    )
+    promise.await()
+
+    assertEquals("BINDING_MIGRATION_ERROR", promise.rejectedCode)
+    assertTrue(promise.rejectedMessage!!.contains("boom"))
+    assertTrue(
+      "error event must be emitted with callId",
+      events.any {
+        it.getString("callId") == "call-3" && it.getString("status") == "error"
+      },
+    )
+  }
+
+  /**
+   * Migration progress events carry the JS callId on every emitted event.
+   */
+  @Test
+  fun migrateLegacyKeys_eventsCarryCallId() {
+    val events = installMigrationEventRecorder()
+    val migration = Migration {
+      step("Check legacy data") { MigrationStepResult.ABORT }
+    }
+    RNPingBindingCommon.migrationProvider = { migration }
+
+    val promise = TestPromise()
+    RNPingBindingCommon.migrateLegacyKeys(
+      JavaOnlyMap().apply { putString("callId", "call-x") },
+      JavaOnlyMap(),
+      promise,
+    )
+    promise.await()
+
+    assertTrue(events.isNotEmpty())
+    assertTrue(events.all { it.getString("callId") == "call-x" })
+  }
+
+  /**
+   * Installs a migration event recorder capturing emitted events in order.
+   * The React context is unavailable in Robolectric tests, so events are
+   * captured through the emitter seam.
+   */
+  private fun installMigrationEventRecorder(): MutableList<WritableMap> {
+    val events = mutableListOf<WritableMap>()
+    RNPingBindingCommon.migrationEventEmitter =
+      { callId, status, message, currentStep, totalSteps ->
+        events.add(JavaOnlyMap().apply {
+          putString("callId", callId)
+          putString("status", status)
+          message?.let { putString("message", it) }
+          currentStep?.let { putInt("currentStep", it) }
+          totalSteps?.let { putInt("totalSteps", it) }
+        })
+      }
+    return events
+  }
+
+  /** Creates native migration state containing one synthetic App PIN metadata fixture. */
+  private fun appPinExecutionContext(key: UserKey) = ExecutionContext(
+    RuntimeEnvironment.getApplication(),
+    state = mutableMapOf("keys" to listOf(key)),
+  )
+
+  /** Returns metadata for a test-only App PIN migration scenario, not a real registration. */
+  private fun migrationTestAppPinKey() = UserKey(
+    id = "app-pin-migration-test-id",
+    userId = "app-pin-migration-test-user-id",
+    userName = "App PIN Migration Test",
+    kid = "app-pin-migration-test-kid",
+    authType = DeviceBindingAuthenticationType.APPLICATION_PIN,
+    createdAt = 0L,
+  )
+
+  /** Returns deterministic metadata for a newly observed destination key. */
+  private fun migrationTestKey() = UserKey(
+    id = "migration-test-id",
+    userId = "migration-test-user-id",
+    userName = "migration-test-user",
+    kid = "migration-test-kid",
+    authType = DeviceBindingAuthenticationType.NONE,
+    createdAt = 0L,
+  )
+
   private fun injectUserKeysStorage(storage: UserKeysStorage) {
     val delegateField = RNPingBindingCommon::class.java.getDeclaredField("userKeysStorage\$delegate")
     delegateField.isAccessible = true
@@ -932,6 +1494,8 @@ class RNPingBindingTest {
     var rejectedMessage: String? = null
       private set
     var rejectedThrowable: Throwable? = null
+      private set
+    var rejectedUserInfo: WritableMap? = null
       private set
 
     fun await(timeoutMs: Long = 2_000): Boolean {
@@ -998,6 +1562,7 @@ class RNPingBindingTest {
       rejectedCode = code
       rejectedMessage = message
       rejectedThrowable = throwable
+      rejectedUserInfo = userInfo
       latch.countDown()
     }
 

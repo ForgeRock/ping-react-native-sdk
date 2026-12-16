@@ -20,6 +20,7 @@ import {
   getAllKeys,
   deleteKey,
   deleteAllKeys,
+  migrateLegacyKeys,
 } from '@ping-identity/rn-binding';
 import { formatError } from './utils/formatError';
 import { commonStyles } from '../src/styles/common';
@@ -37,6 +38,8 @@ export default function BindingKeysScreen(): React.ReactElement {
   const [keys, setKeys] = useState<UserKeyOption[]>([]);
   const [status, setStatus] = useState<KeyListStatus>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [migrating, setMigrating] = useState(false);
+  const [migrationResult, setMigrationResult] = useState<string | null>(null);
 
   const fetchKeys = useCallback(async (): Promise<void> => {
     setStatus('loading');
@@ -57,6 +60,25 @@ export default function BindingKeysScreen(): React.ReactElement {
     }, 0);
     return () => clearTimeout(timeoutId);
   }, [fetchKeys]);
+
+  // Default-keychain migration. For a custom iOS access group, migration
+  // must run before any Journey client creation; do not select it on this
+  // late-binding screen. See packages/binding/MIGRATION.md.
+  const handleMigrate = async () => {
+    setMigrating(true);
+    setError(null);
+    setMigrationResult(null);
+    try {
+      const outcome = await migrateLegacyKeys();
+      setMigrationResult(JSON.stringify(outcome));
+      await fetchKeys();
+    } catch (err) {
+      setError(formatError(err));
+      setStatus('error');
+    } finally {
+      setMigrating(false);
+    }
+  };
 
   const handleDelete = (key: UserKeyOption) => {
     Alert.alert('Delete Key', `Delete binding key for "${key.username}"?`, [
@@ -98,6 +120,21 @@ export default function BindingKeysScreen(): React.ReactElement {
       style={commonStyles.deviceContainer}
       contentContainerStyle={commonStyles.deviceContentContainer}
     >
+      <Pressable
+        testID="binding-migrate-btn"
+        onPress={handleMigrate}
+        disabled={migrating}
+        style={commonStyles.buttonPrimary}
+      >
+        <Text style={commonStyles.buttonText}>
+          {migrating
+            ? 'Migrating...'
+            : 'Migrate Legacy Keys (default keychain)'}
+        </Text>
+      </Pressable>
+      {migrationResult !== null && (
+        <Text testID="binding-migrate-result">{migrationResult}</Text>
+      )}
       <View style={commonStyles.deviceListCard}>
         <View style={commonStyles.deviceListHeader}>
           <Text style={commonStyles.deviceListTitle}>
