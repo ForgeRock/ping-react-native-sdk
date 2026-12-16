@@ -629,10 +629,11 @@ final class RNPingBindingCommonTests: XCTestCase {
     XCTAssertTrue(result.message?.contains("string") == true)
   }
 
-  func testMigrateLegacyKeysRejectsUnresolvedCustomStorage() async {
+  func testMigrateLegacyKeysEntryPointRejectsUnresolvedCustomStorage() async {
     let result = await invokeMigrateLegacyKeys(
       options: [:],
-      config: ["userKeyStorageId": "missing-migration-storage"]
+      config: ["userKeyStorageId": "missing-migration-storage"],
+      useImplementation: true
     )
     XCTAssertFalse(result.resolved)
     XCTAssertEqual(result.code, "BINDING_INVALID_CONFIG")
@@ -751,16 +752,20 @@ final class RNPingBindingCommonTests: XCTestCase {
 
   private func invokeMigrateLegacyKeys(
     options: NSDictionary,
-    config: NSDictionary
+    config: NSDictionary,
+    useImplementation: Bool = false
   ) async -> (resolved: Bool, code: String?, type: String?, message: String?) {
     await withCheckedContinuation { continuation in
-      RNPingBindingCommon.migrateLegacyKeys(
+      let migration = useImplementation
+        ? RNPingBindingImpl.migrateLegacyKeys
+        : RNPingBindingCommon.migrateLegacyKeys
+      migration(
         options,
-        config: config,
-        resolver: { _ in
+        config,
+        { _ in
           continuation.resume(returning: (true, nil, nil, nil))
         },
-        rejecter: { code, message, error in
+        { code, message, error in
           let type = (error as NSError?)?.userInfo["type"] as? String
           continuation.resume(returning: (false, code, type, message))
         }

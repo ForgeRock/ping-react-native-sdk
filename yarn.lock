@@ -14332,12 +14332,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:^6.2.3":
-  version: 6.2.4
-  resolution: "ws@npm:6.2.4"
+"ws@npm:6.2.8":
+  version: 6.2.8
+  resolution: "ws@npm:6.2.8"
   dependencies:
     async-limiter: "npm:~1.0.0"
-  checksum: 10c0/5c2b9474164f9cb68c7776a1d10b0461c186f3a69bffb1028fca33eba5ab7206a09173fb0b311d6c5a81c8cf148406f8deb0b7d899542ab8ca67407d99717dad
+  checksum: 10c0/129da735261ef796c20c4bd412344e4c986c72ccde9f11d862cd9d6425a5c92eb77ef910d967e9124296f6b3e379701b5bf6521bfd9422c620fdfbc55251157b
   languageName: node
   linkType: hard
 
