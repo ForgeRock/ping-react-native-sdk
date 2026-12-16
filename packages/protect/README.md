@@ -2,7 +2,7 @@
 
 # Ping Identity React Native Protect
 
-The Ping Protect library integrates PingOne Protect behavioral data collection into your React Native application. Acting as a plugin for the `davinci` module, it runs silent background risk signals collection during a DaVinci flow so that your backend can make an informed authentication decision.
+The Ping Protect library integrates PingOne Protect behavioral data collection into your React Native application. Acting as a plugin for the `davinci` module, it runs silent background risk signals collection during a DaVinci flow so that your backend can make an informed authentication decision. It also integrates with the `journey` module, executing Protect initialize and evaluation callbacks during a Journey tree (see [Use with Journey](#use-with-journey)).
 
 ## Table of contents
 
@@ -18,6 +18,8 @@ The Ping Protect library integrates PingOne Protect behavioral data collection i
 ## Overview
 
 When a DaVinci flow includes a `PROTECT` collector, the native PingOne Protect SDK collects behavioral and device signals in the background. This library bridges that native collection to your React Native app — call `collectProtect(daVinci)` from `@ping-identity/rn-protect` before advancing the flow, and the collected payload is forwarded automatically on the next `daVinci.next({})` call.
+
+When a Journey tree includes a `PingOneProtectInitializeCallback` or `PingOneProtectEvaluationCallback`, execute them with `initializeProtectForJourney(journey)` and `collectProtectForJourney(journey)` from `@ping-identity/rn-protect` before advancing with `journey.next(...)`.
 
 No foreground window, activity, or user interaction is required. Collection runs entirely in the background.
 

@@ -65,6 +65,8 @@ struct JourneyClientPayload: Sendable {
   let serverUrl: String
   /// Optional network timeout in milliseconds.
   let timeout: Int64?
+  /// Optional custom HTTP headers attached to Journey requests.
+  let customHeaders: [String: String]
   /// Optional AM realm path.
   let realm: String?
   /// Optional cookie/session namespace override.
@@ -83,6 +85,7 @@ extension JourneyClientPayload {
   init(
     serverUrl: String,
     timeout: Int64?,
+    customHeaders: [String: String],
     realm: String?,
     cookie: String?,
     clientId: String?,
@@ -127,6 +130,7 @@ extension JourneyClientPayload {
     self.init(
       serverUrl: serverUrl,
       timeout: timeout,
+      customHeaders: customHeaders,
       realm: realm,
       cookie: cookie,
       oidc: hasOidcPayload

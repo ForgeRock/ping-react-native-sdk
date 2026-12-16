@@ -53,6 +53,7 @@ Pod::Spec.new do |s|
     test_spec.dependency "PingJourneyPlugin", '2.2.0'
     test_spec.dependency "PingFido", '2.2.0'
     test_spec.dependency "PingDavinciPlugin", '2.2.0'
+    test_spec.dependency "PingOrchestrate", '2.2.0'
     test_spec.dependency "RNPingCore"
   end
 

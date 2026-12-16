@@ -89,6 +89,34 @@ class JourneyConfigParserTest {
         assertNull(payload.oidc)
     }
 
+    @Test
+    fun parseHeadersDefaultsToEmptyMap() {
+        val config = JavaOnlyMap().apply {
+            putString("serverUrl", "https://example.com/am")
+        }
+
+        val payload = JourneyConfigParser.parse(config)
+
+        assertTrue(payload.customHeaders.isEmpty())
+    }
+
+    @Test
+    fun parseHeadersMap() {
+        val config = JavaOnlyMap().apply {
+            putString("serverUrl", "https://example.com/am")
+            val headers = JavaOnlyMap()
+            headers.putString("x-test-user", "tester-1")
+            headers.putString("x-trace-id", "abc-123")
+            putMap("customHeaders", headers)
+        }
+
+        val payload = JourneyConfigParser.parse(config)
+
+        assertEquals(2, payload.customHeaders.size)
+        assertEquals("tester-1", payload.customHeaders["x-test-user"])
+        assertEquals("abc-123", payload.customHeaders["x-trace-id"])
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun parseThrowsWhenParIsNotBoolean() {
         val config = JavaOnlyMap().apply {

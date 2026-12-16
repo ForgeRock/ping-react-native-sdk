@@ -153,6 +153,10 @@ RCT_EXPORT_MODULE()
   if (additionalParameters != nil) {
     dict[@"additionalParameters"] = additionalParameters;
   }
+  id<NSObject> customHeaders = config.customHeaders();
+  if (customHeaders != nil) {
+    dict[@"customHeaders"] = customHeaders;
+  }
   NSString *sessionStorageId = config.sessionStorageId();
   if (sessionStorageId != nil) {
     dict[@"sessionStorageId"] = sessionStorageId;

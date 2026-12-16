@@ -40,6 +40,7 @@ class JourneyClientFactoryTest {
     val payload = JourneyClientPayload(
       serverUrl = "https://example.com/am",
       timeout = null,
+      customHeaders = emptyMap(),
       realm = "alpha",
       cookie = "iPlanetDirectoryPro",
       oidc = null,
@@ -50,6 +51,59 @@ class JourneyClientFactoryTest {
     val workflow = factory.build(payload)
     assertNotNull(workflow)
   }
+
+  @Test
+  fun build_appendsCustomHeadersAndKeepsJourneyDefaults() {
+    val factory = JourneyClientFactory(RecordingRegistry(), RecordingRegistry()) { null }
+
+    val payload = JourneyClientPayload(
+      serverUrl = "https://example.com/am",
+      timeout = null,
+      customHeaders = mapOf("x-test-user" to "tester-1"),
+      realm = "alpha",
+      cookie = "iPlanetDirectoryPro",
+      oidc = null,
+      sessionStorageId = null,
+      loggerId = null
+    )
+
+    val headerNames = registeredCustomHeaders(factory.build(payload)).map { it.first.lowercase() }
+
+    assertTrue(headerNames.contains("x-test-user"))
+    assertTrue(headerNames.contains("accept-api-version"))
+    assertTrue(headerNames.contains("accept-language"))
+  }
+
+  @Test
+  fun build_keepsOnlyJourneyDefaultHeadersWhenNoHeadersProvided() {
+    val factory = JourneyClientFactory(RecordingRegistry(), RecordingRegistry()) { null }
+
+    val payload = JourneyClientPayload(
+      serverUrl = "https://example.com/am",
+      timeout = null,
+      customHeaders = emptyMap(),
+      realm = "alpha",
+      cookie = "iPlanetDirectoryPro",
+      oidc = null,
+      sessionStorageId = null,
+      loggerId = null
+    )
+
+    val headerNames = registeredCustomHeaders(factory.build(payload)).map { it.first.lowercase() }
+
+    assertTrue(headerNames.contains("accept-api-version"))
+    assertTrue(!headerNames.contains("x-test-user"))
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  private fun registeredCustomHeaders(workflow: Workflow): List<Pair<String, String>> =
+    workflow.config.modules
+      .map { it.config }
+      .filter { it.javaClass.simpleName == "CustomHeaderConfig" }
+      .flatMap { config ->
+        val field = config.javaClass.getDeclaredField("headers").apply { isAccessible = true }
+        field.get(config) as List<Pair<String, String>>
+      }
 
   @Test
   fun resolveOidcConfigFromHandle_copiesPar() {
@@ -258,6 +312,7 @@ class JourneyClientFactoryTest {
     return JourneyClientPayload(
       serverUrl = "https://example.com/am",
       timeout = null,
+      customHeaders = emptyMap(),
       realm = "alpha",
       cookie = "iPlanetDirectoryPro",
       oidc = JourneyOidcPayload(
