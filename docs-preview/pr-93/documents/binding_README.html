@@ -450,7 +450,7 @@ server-parity value and can intentionally disagree with <code>code</code>, the b
 <li>To submit a failed ceremony and let the server route on the failure, call <code>journey.next({})</code>
 after catching; to stop the flow instead, rethrow.</li>
 </ul>
-<pre><code class="ts"><span class="hl-5">try</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-3">binding</span><span class="hl-1">.</span><span class="hl-0">signForJourney</span><span class="hl-1">(</span><span class="hl-3">journey</span><span class="hl-1">, { </span><span class="hl-3">index:</span><span class="hl-1"> </span><span class="hl-8">0</span><span class="hl-1"> });</span><br/><span class="hl-1">} </span><span class="hl-5">catch</span><span class="hl-1"> (</span><span class="hl-3">err</span><span class="hl-1">) {</span><br/><span class="hl-1">  </span><span class="hl-5">if</span><span class="hl-1"> (!(</span><span class="hl-3">err</span><span class="hl-1"> </span><span class="hl-6">instanceof</span><span class="hl-1"> </span><span class="hl-9">BindingError</span><span class="hl-1">) || </span><span class="hl-3">err</span><span class="hl-1">.</span><span class="hl-3">clientError</span><span class="hl-1"> === </span><span class="hl-6">undefined</span><span class="hl-1">) {</span><br/><span class="hl-1">    </span><span class="hl-5">throw</span><span class="hl-1"> </span><span class="hl-3">err</span><span class="hl-1">;</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">  </span><span class="hl-4">// Optional: stop the flow on a user cancel instead of letting the server route.</span><br/><span class="hl-1">  </span><span class="hl-4">// if (err.code === &#39;BINDING_CANCELLED&#39;) throw err;</span><br/><span class="hl-1">}</span><br/><span class="hl-4">// The callback now carries the clientError for the server.</span><br/><span class="hl-5">return</span><span class="hl-1"> </span><span class="hl-3">journey</span><span class="hl-1">.</span><span class="hl-0">next</span><span class="hl-1">({});</span>
+<pre><code class="ts"><span class="hl-5">try</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-3">binding</span><span class="hl-1">.</span><span class="hl-0">signForJourney</span><span class="hl-1">(</span><span class="hl-3">journey</span><span class="hl-1">, { </span><span class="hl-3">index:</span><span class="hl-1"> </span><span class="hl-8">0</span><span class="hl-1"> });</span><br/><span class="hl-1">} </span><span class="hl-5">catch</span><span class="hl-1"> (</span><span class="hl-3">err</span><span class="hl-1">) {</span><br/><span class="hl-1">  </span><span class="hl-5">if</span><span class="hl-1"> (!(</span><span class="hl-3">err</span><span class="hl-1"> </span><span class="hl-6">instanceof</span><span class="hl-1"> </span><span class="hl-9">BindingError</span><span class="hl-1">) || </span><span class="hl-3">err</span><span class="hl-1">.</span><span class="hl-3">clientError</span><span class="hl-1"> === </span><span class="hl-6">undefined</span><span class="hl-1">) {</span><br/><span class="hl-1">    </span><span class="hl-5">throw</span><span class="hl-1"> </span><span class="hl-3">err</span><span class="hl-1">;</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">  </span><span class="hl-4">// Optional: stop the flow on Abort instead of letting the server route.</span><br/><span class="hl-1">  </span><span class="hl-4">// if (err.clientError === &#39;Abort&#39;) throw err;</span><br/><span class="hl-1">}</span><br/><span class="hl-4">// The callback now carries the clientError for the server.</span><br/><span class="hl-5">return</span><span class="hl-1"> </span><span class="hl-3">journey</span><span class="hl-1">.</span><span class="hl-0">next</span><span class="hl-1">({});</span>
 </code><button type="button">Copy</button></pre>
 
 <p>Check <code>clientError</code>, not <code>code</code>, to interpret a failure: <code>code</code> can differ between iOS and Android
@@ -466,27 +466,48 @@ sign path does. A cancel during signing sends <code>Abort</code> on both platfor
 <tr>
 <th>Failure</th>
 <th><code>clientError</code></th>
+<th>iOS <code>code</code></th>
+<th>Android <code>code</code></th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>User dismissed a prompt</td>
+<td>SDK-classified user cancellation</td>
 <td><code>Abort</code></td>
+<td><code>BINDING_CANCELLED</code></td>
+<td><code>BINDING_CANCELLED</code></td>
+</tr>
+<tr>
+<td>Binding timed out</td>
+<td><code>Timeout</code></td>
+<td><code>BINDING_CANCELLED</code></td>
+<td><code>BINDING_BIND_ERROR</code></td>
 </tr>
 <tr>
 <td>Signing timed out</td>
 <td><code>Timeout</code></td>
+<td><code>BINDING_CANCELLED</code></td>
+<td><code>BINDING_SIGN_ERROR</code></td>
 </tr>
 <tr>
 <td>Device or biometrics unsupported</td>
 <td><code>Unsupported</code></td>
+<td><code>BINDING_UNSUPPORTED_DEVICE</code></td>
+<td><code>BINDING_UNSUPPORTED_DEVICE</code></td>
 </tr>
 <tr>
 <td>No key registered on the device</td>
 <td><code>ClientNotRegistered</code></td>
+<td><code>BINDING_NOT_REGISTERED</code></td>
+<td><code>BINDING_NOT_REGISTERED</code></td>
 </tr>
 </tbody>
 </table>
+<p>These mappings are not interchangeable across platforms. In particular, iOS uses
+<code>BINDING_CANCELLED</code> for native timeouts, while Android can report <code>Abort</code> for a prompt timeout
+classified as <code>BINDING_CANCELLED</code>. Biometric and credential failures can also produce
+<code>BINDING_AUTH_FAILED</code> alongside <code>clientError: 'Abort'</code> rather than <code>BINDING_CANCELLED</code>. Check
+<code>clientError</code> for the server-routing value and use <code>code</code> for bridge-local handling.</p>
 <h2 id="platform-notes" class="tsd-anchor-link">Platform notes<a href="#platform-notes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <ul>
 <li>Android requires a foreground <code>Activity</code> for binding and signing calls.</li>
