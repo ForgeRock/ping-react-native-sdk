@@ -9,6 +9,8 @@ import UIKit
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
+import LineSDK
+import RNPingExternalIdp
 import RNPingPush
 import UserNotifications
 #if canImport(FBSDKCoreKit)
@@ -24,18 +26,19 @@ import PingExternalIdPGoogle
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
+  // Mirror of the scene's key window. React Native core modules message
+  // `application.delegate.window` (RCTDeviceInfo, RCTLogBoxView); SceneDelegate
+  // keeps this reference current.
   var window: UIWindow?
-  var reactNativeDelegate: ReactNativeDelegate?
-  var reactNativeFactory: RCTReactNativeFactory?
 
-  // Capture cold-start payload before the React bridge loads so consumePendingMessages
-  // can drain it when the first PushClient is created.
   func application(
     _ application: UIApplication,
     willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    // Background relaunch (app killed, push arrives): payload comes through
+    // didFinishLaunching; scene cold start is handled in SceneDelegate.
     if let userInfo = launchOptions?[.remoteNotification] as? [AnyHashable: Any] {
-      RNPingPushCommon.enqueuePendingMessage(userInfo)
+      Self.enqueueColdStartPush(userInfo)
     }
     return true
   }
@@ -51,20 +54,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     )
 #endif
 
-    let delegate = ReactNativeDelegate()
-    let factory = RCTReactNativeFactory(delegate: delegate)
-    delegate.dependencyProvider = RCTAppDependencyProvider()
-
-    reactNativeDelegate = delegate
-    reactNativeFactory = factory
-
-    window = UIWindow(frame: UIScreen.main.bounds)
-
-    factory.startReactNative(
-      withModuleName: "PingSampleApp",
-      in: window,
-      launchOptions: launchOptions
-    )
+    // A rejected registration (blank or built-in provider name) is a programming
+    // error that must fail at launch, not at the first login attempt.
+    registerLineIdpHandler()
 
     UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().requestAuthorization(
@@ -76,6 +68,33 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
 
     return true
+  }
+
+  /// Registers the LINE IdP handler under every provider name the Journey
+  /// callback may carry: the AIC instance name verbatim plus, when prefixed,
+  /// the `react-native-`-stripped alias. The external IdP registry resolves
+  /// handlers by exact match on the callback's provider name, so the prefixed
+  /// AIC instance name in use on this tenant ("line" was already taken) must
+  /// be registered verbatim for resolution to succeed.
+  private func registerLineIdpHandler() {
+    let handler = LineIdpHandler()
+    let instanceName = "react-native-line"
+    try! RNPingExternalIdpCommon.registerIdpHandler(instanceName, handler: handler)
+    if let alias = Self.strippedReactNativePrefix(from: instanceName) {
+      try! RNPingExternalIdpCommon.registerIdpHandler(alias, handler: handler)
+    }
+  }
+
+  /// Strips the `react-native-` prefix from an IdP provider name.
+  ///
+  /// - Parameter providerName: Provider name from the AIC IdP instance.
+  /// - Returns: The name without the prefix, or nil when the name carries no
+  /// prefix or nothing remains after stripping.
+  private static func strippedReactNativePrefix(from providerName: String) -> String? {
+    let prefix = "react-native-"
+    let stripped = providerName.dropFirst(prefix.count)
+    guard providerName.hasPrefix(prefix), !stripped.isEmpty else { return nil }
+    return String(stripped)
   }
 
   func application(
@@ -123,17 +142,53 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
+    Self.handleOpenURL(url: url, options: options)
+  }
+
+  private static let enqueuedPushLock = NSLock()
+  private nonisolated(unsafe) static var enqueuedPushMessageIds = Set<String>()
+
+  /// Forwards a cold-start push payload to the bridge once per `messageId`, since the bridge
+  /// buffer is append-only and both launch paths can report the same notification.
+  static func enqueueColdStartPush(_ userInfo: [AnyHashable: Any]) {
+    let aps = userInfo["aps"] as? [AnyHashable: Any]
+    let messageId = (aps?["messageId"] as? String) ?? (userInfo["messageId"] as? String)
+    if let messageId, !messageId.isEmpty {
+      enqueuedPushLock.lock()
+      let isNew = enqueuedPushMessageIds.insert(messageId).inserted
+      enqueuedPushLock.unlock()
+      if !isNew {
+        NSLog("Skipping duplicate cold-start push with messageId %@", messageId)
+        return
+      }
+    }
+    RNPingPushCommon.enqueuePendingMessage(userInfo)
+  }
+
+  static func handleOpenURL(url: URL, options: [UIApplication.OpenURLOptionsKey: Any]) -> Bool {
     var handled = false
+    // Only registered provider callbacks reach the IdP SDKs: Facebook uses the
+    // `fb<app-id>` scheme, Google the reversed client ID. Unrelated deep links
+    // must not be forwarded.
+    let scheme = url.scheme?.lowercased()
+    // LINE fails the in-flight login for any URL that is not its own callback,
+    // so unrelated deep links must not reach it.
+    if scheme?.hasPrefix("line3rdp.") == true {
+      handled = LoginManager.shared.application(UIApplication.shared, open: url, options: options)
+    }
 #if canImport(PingExternalIdPFacebook)
-    handled = FacebookHandler.handleOpenURL(application, url: url, options: options)
+    if scheme?.hasPrefix("fb") == true {
+      handled = FacebookHandler.handleOpenURL(UIApplication.shared, url: url, options: options) || handled
+    }
 #endif
 #if canImport(PingExternalIdPGoogle)
-    handled = GoogleHandler.handleOpenURL(application, url: url, options: options) || handled
+    if scheme?.hasPrefix("com.googleusercontent.apps.") == true {
+      handled = GoogleHandler.handleOpenURL(UIApplication.shared, url: url, options: options) || handled
+    }
 #endif
     return handled
   }
 }
-
 
 /// React Native factory delegate that resolves JS bundle locations.
 class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {

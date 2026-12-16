@@ -10,6 +10,7 @@
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		7E54190000000001A0000001 /* LegacyBindingSeeder.mm in Sources */ = {isa = PBXBuildFile; fileRef = 7E54190000000001A0000000 /* LegacyBindingSeeder.mm */; };
+		7A5F1B2C3D4E5F60718293A5 /* StubIdpHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5F1B2C3D4E5F60718293A4 /* StubIdpHandler.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		9AB93DE9EBD16069E9C8DF74 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		A1B2C3D4E5F60718293A4B5C /* Montserrat-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B6C /* Montserrat-Regular.ttf */; };
@@ -39,6 +40,7 @@
 		5709B34CF0A7D63546082F79 /* Pods-PingTestRunner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PingTestRunner.release.xcconfig"; path = "Target Support Files/Pods-PingTestRunner/Pods-PingTestRunner.release.xcconfig"; sourceTree = "<group>"; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = PingTestRunner/AppDelegate.swift; sourceTree = "<group>"; };
 		7E54190000000001A0000000 /* LegacyBindingSeeder.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = LegacyBindingSeeder.mm; path = PingTestRunner/LegacyBindingSeeder.mm; sourceTree = "<group>"; };
+		7A5F1B2C3D4E5F60718293A4 /* StubIdpHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StubIdpHandler.swift; path = PingTestRunner/StubIdpHandler.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = PingTestRunner/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		8772F6B807DAA5A3C61E05F0 /* Pods-RNStorageTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RNStorageTests.debug.xcconfig"; path = "Target Support Files/Pods-RNStorageTests/Pods-RNStorageTests.debug.xcconfig"; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B6C /* Montserrat-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Montserrat-Regular.ttf"; path = "PingTestRunner/Montserrat-Regular.ttf"; sourceTree = "<group>"; };
@@ -87,6 +89,7 @@
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				7E54190000000001A0000000 /* LegacyBindingSeeder.mm */,
+				7A5F1B2C3D4E5F60718293A4 /* StubIdpHandler.swift */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
@@ -335,6 +338,7 @@
 			files = (
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				7E54190000000001A0000001 /* LegacyBindingSeeder.mm in Sources */,
+				7A5F1B2C3D4E5F60718293A5 /* StubIdpHandler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
