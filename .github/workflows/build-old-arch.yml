@@ -29,13 +29,11 @@ jobs:
   # so stale New Architecture Gradle state cannot leak between architectures.
   build-android-old-arch:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Setup project dependencies
         uses: ./.github/actions/setup-proj
@@ -58,13 +56,11 @@ jobs:
   # tests — the New Architecture unit-test job owns runtime verification).
   build-ios-old-arch:
     runs-on: macos-26-xlarge
-    timeout-minutes: 120
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Setup project dependencies
         uses: ./.github/actions/setup-proj
@@ -78,6 +74,27 @@ jobs:
       - name: Select Xcode version
         run: sudo xcode-select -s /Applications/Xcode_${{ env.XCODE_VERSION }}.app && /usr/bin/xcodebuild -version
 
+      # Keep the old-architecture Pods separate from the new-architecture cache:
+      # the Podfile flag changes podspec source-file selection.
+      - name: Cache CocoaPods
+        uses: actions/cache@v3
+        with:
+          path: |
+            ${{ env.IOS_TESTRUNNER_DIR }}/Pods
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods
+          key: ${{ runner.os }}-oldarch-pods-${{ hashFiles('PingTestRunner/ios/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-oldarch-pods-
+
+      # Restore only an exact match. A partial or stale DerivedData cache can cause
+      # Clang module mtime mismatches against the SDK on a new runner image.
+      - name: Cache DerivedData
+        uses: actions/cache@v3
+        with:
+          path: ${{ env.IOS_TESTRUNNER_DIR }}/build/oldarch-dd
+          key: ${{ runner.os }}-oldarch-xcode-${{ env.XCODE_VERSION }}-deriveddata-${{ hashFiles('PingTestRunner/ios/Podfile.lock', 'PingTestRunner/ios/PingTestRunner.xcodeproj/project.pbxproj', 'PingTestRunner/ios/PingTestRunner.xcodeproj/xcshareddata/xcschemes/RNPackagesTests.xcscheme', 'packages/*/*.podspec', 'packages/*/ios/**/*.swift', 'packages/*/ios/**/*.{m,mm,h,cpp}') }}
+
       # The Podfile hardcodes RCT_NEW_ARCH_ENABLED = "1". An exported env value
       # cannot override a Ruby assignment, so patch the line in the checkout
       # (never committed) before pod install.
@@ -86,7 +103,7 @@ jobs:
         run: |
           sed -i.bak "s/ENV\['RCT_NEW_ARCH_ENABLED'\] = \"1\"/ENV['RCT_NEW_ARCH_ENABLED'] = \"0\"/" Podfile
           grep -n "RCT_NEW_ARCH_ENABLED.*\"0\"" Podfile
-          bundle exec pod install --repo-update
+          bundle exec pod install
 
       # PingTestRunner has no MLKit dependencies, so it builds for the simulator
       # exactly like the New Architecture unit-test job.

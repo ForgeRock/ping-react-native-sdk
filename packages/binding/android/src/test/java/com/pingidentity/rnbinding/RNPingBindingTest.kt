@@ -664,13 +664,19 @@ class RNPingBindingTest {
   }
 
   /**
-   * When the structured reject throws, the rejection falls back to the plain reject.
+   * When the structured reject throws, the fallback preserves the rejection extras.
    */
   @Test
   fun rejectWithErrorFallsBackToPlainRejectWhenStructuredRejectThrows() {
     val promise = mockk<Promise>(relaxed = true)
-    every { promise.reject(any(), any(), any(), any()) } throws
-      IllegalStateException("registry unavailable")
+    val rejectionUserInfo = mutableListOf<WritableMap>()
+    var firstReject = true
+    every { promise.reject(any(), any(), any(), any()) } answers {
+      if (firstReject) {
+        firstReject = false
+        throw IllegalStateException("registry unavailable")
+      }
+    }
 
     rejectWithError(
       promise,
@@ -679,9 +685,15 @@ class RNPingBindingTest {
       extras = mapOf("clientError" to "Abort")
     )
 
-    verify {
-      promise.reject(BindingErrorCodes.BINDING_SIGN_ERROR, "sign failed", null as Throwable?)
+    verify(exactly = 2) {
+      promise.reject(
+        BindingErrorCodes.BINDING_SIGN_ERROR,
+        "sign failed",
+        null as Throwable?,
+        capture(rejectionUserInfo)
+      )
     }
+    assertEquals("Abort", rejectionUserInfo.last().getString("clientError"))
   }
 
   /**

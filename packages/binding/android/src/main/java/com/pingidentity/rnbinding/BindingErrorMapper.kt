@@ -8,6 +8,7 @@ package com.pingidentity.rnbinding
 
 import android.util.Base64
 import androidx.biometric.BiometricPrompt
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.pingidentity.device.binding.UserKey
 import com.pingidentity.device.binding.authenticator.exception.BiometricAuthenticationException
@@ -53,7 +54,10 @@ internal fun rejectWithError(
   try {
     promise.reject(error, throwable)
   } catch (_: Throwable) {
-    promise.reject(code, resolvedMessage, throwable)
+    val fallbackUserInfo = Arguments.createMap().apply {
+      extras.forEach { (key, value) -> putString(key, value) }
+    }
+    promise.reject(code, resolvedMessage, throwable, fallbackUserInfo)
   }
 }
 

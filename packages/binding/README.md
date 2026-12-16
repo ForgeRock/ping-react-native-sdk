@@ -518,8 +518,8 @@ try {
   if (!(err instanceof BindingError) || err.clientError === undefined) {
     throw err;
   }
-  // Optional: stop the flow on a user cancel instead of letting the server route.
-  // if (err.code === 'BINDING_CANCELLED') throw err;
+  // Optional: stop the flow on Abort instead of letting the server route.
+  // if (err.clientError === 'Abort') throw err;
 }
 // The callback now carries the clientError for the server.
 return journey.next({});
@@ -536,12 +536,19 @@ sign path does. A cancel during signing sends `Abort` on both platforms.
 
 Possible `clientError` values by failure:
 
-| Failure                          | `clientError`         |
-| -------------------------------- | --------------------- |
-| User dismissed a prompt          | `Abort`               |
-| Signing timed out                | `Timeout`             |
-| Device or biometrics unsupported | `Unsupported`         |
-| No key registered on the device  | `ClientNotRegistered` |
+| Failure                          | `clientError`         | iOS `code`                   | Android `code`               |
+| -------------------------------- | --------------------- | ---------------------------- | ---------------------------- |
+| SDK-classified user cancellation | `Abort`               | `BINDING_CANCELLED`          | `BINDING_CANCELLED`          |
+| Binding timed out                | `Timeout`             | `BINDING_CANCELLED`          | `BINDING_BIND_ERROR`         |
+| Signing timed out                | `Timeout`             | `BINDING_CANCELLED`          | `BINDING_SIGN_ERROR`         |
+| Device or biometrics unsupported | `Unsupported`         | `BINDING_UNSUPPORTED_DEVICE` | `BINDING_UNSUPPORTED_DEVICE` |
+| No key registered on the device  | `ClientNotRegistered` | `BINDING_NOT_REGISTERED`     | `BINDING_NOT_REGISTERED`     |
+
+These mappings are not interchangeable across platforms. In particular, iOS uses
+`BINDING_CANCELLED` for native timeouts, while Android can report `Abort` for a prompt timeout
+classified as `BINDING_CANCELLED`. Biometric and credential failures can also produce
+`BINDING_AUTH_FAILED` alongside `clientError: 'Abort'` rather than `BINDING_CANCELLED`. Check
+`clientError` for the server-routing value and use `code` for bridge-local handling.
 
 ## Platform notes
 
