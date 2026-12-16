@@ -426,7 +426,7 @@ public class RNPingBindingCommon: NSObject {
           guard try legacyMigrationDataExists(accessGroup: accessGroup) else {
             return false
           }
-          return try await executeMigration(destination: destinationStorage) { storage in
+          let didMigrate = try await executeMigration(destination: destinationStorage) { storage in
             try await BindingMigration.migrate(
               accessGroup: accessGroup,
               logger: logger,
@@ -434,6 +434,10 @@ public class RNPingBindingCommon: NSObject {
               storageConfig: UserKeyStorageConfig(storage: storage)
             )
           }
+          try verifyMigrationCleanupIfRequested(cleanup) {
+            try legacyMigrationDataExists(accessGroup: accessGroup)
+          }
+          return didMigrate
         }
         handlers.resolve(["type": didMigrate ? "migrated" : "not-needed"])
       } catch let error as MigrationError {

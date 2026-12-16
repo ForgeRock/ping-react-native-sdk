@@ -31,6 +31,13 @@ struct LegacyKeychainReadError: LocalizedError, Sendable {
   }
 }
 
+/// Requested migration cleanup did not remove all legacy binding metadata.
+struct LegacyMigrationCleanupError: LocalizedError, Sendable {
+  var errorDescription: String? {
+    "Legacy binding data remains after requested migration cleanup."
+  }
+}
+
 /// Delegates all persistence to the native destination and records successful writes.
 /// Native migration can return successfully without accessing storage when its
 /// run-once marker is consumed. A completed write is therefore the bridge's
@@ -104,13 +111,28 @@ extension RNPingBindingCommon {
   ///   - destination: Storage configured for new-format user keys.
   ///   - migrate: Native migration invocation using the tracking storage.
   /// - Returns: True only when native migration successfully saved key data.
-  /// - Throws: The migration or destination-storage failure.
+  /// - Throws: The destination read, migration, or destination-storage failure.
   static func executeMigration(
     destination: any Storage<[UserKey]>,
     migrate: @Sendable (any Storage<[UserKey]>) async throws -> Void
   ) async throws -> Bool {
+    // Native findAll() suppresses decoding and decryption failures as an empty list.
+    _ = try await destination.get()
     let tracker = LegacyMigrationStorageTracker(destination: destination)
     try await migrate(tracker)
     return await tracker.didWrite
+  }
+
+  /// Verifies legacy metadata was removed when cleanup was requested.
+  /// - Parameters:
+  ///   - requested: Whether the caller requested legacy metadata cleanup.
+  ///   - legacyDataExists: Query returning whether legacy metadata remains.
+  /// - Throws: `LegacyMigrationCleanupError` if metadata remains, or a Keychain query error.
+  static func verifyMigrationCleanupIfRequested(
+    _ requested: Bool,
+    legacyDataExists: () throws -> Bool
+  ) throws {
+    guard requested, try legacyDataExists() else { return }
+    throw LegacyMigrationCleanupError()
   }
 }

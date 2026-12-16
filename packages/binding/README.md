@@ -244,12 +244,24 @@ package can preserve existing device bindings with no user re-bind.
   path runs without one and would otherwise miss (and mark attempted) those
   items.
 
+iOS:
+
 ```ts
 import { migrateLegacyKeys } from '@ping-identity/rn-binding';
 
 const result = await migrateLegacyKeys({
-  accessGroup: '<TEAM_ID>.com.myapp.shared', // iOS only
-  onProgress: (event) => console.log(event.status), // Android only
+  accessGroup: '<TEAM_ID>.com.myapp.shared',
+});
+// { type: 'migrated' } | { type: 'not-needed' }
+```
+
+Android:
+
+```ts
+import { migrateLegacyKeys } from '@ping-identity/rn-binding';
+
+const result = await migrateLegacyKeys({
+  onProgress: (event) => console.log(event.status),
 });
 // { type: 'migrated' } | { type: 'not-needed' }
 ```

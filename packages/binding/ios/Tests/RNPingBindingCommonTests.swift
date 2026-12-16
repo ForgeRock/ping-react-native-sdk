@@ -672,6 +672,71 @@ final class RNPingBindingCommonTests: XCTestCase {
     XCTAssertEqual(storedKeys?.first?.userId, "user-1")
   }
 
+  func testMigrationRejectsDestinationReadFailureBeforeNativeInvocation() async {
+    actor FailingReadStorage: Storage {
+      struct ReadError: Error {}
+      func save(item: [UserKey]) async throws {}
+      func get() async throws -> [UserKey]? { throw ReadError() }
+      func delete() async throws {}
+    }
+    actor InvocationRecorder {
+      var called = false
+      func markCalled() { called = true }
+    }
+
+    let recorder = InvocationRecorder()
+    do {
+      _ = try await RNPingBindingCommon.executeMigration(
+        destination: FailingReadStorage()
+      ) { _ in
+        await recorder.markCalled()
+      }
+      XCTFail("Expected the destination read failure")
+    } catch is FailingReadStorage.ReadError {
+      // Expected: native migration must not receive an unreadable destination.
+    } catch {
+      XCTFail("Unexpected error: \(error)")
+    }
+    let wasCalled = await recorder.called
+    XCTAssertFalse(wasCalled)
+  }
+
+  func testMigrationCleanupFailureIsRejectedEvenWithoutNewWrites() {
+    XCTAssertThrowsError(
+      try RNPingBindingCommon.verifyMigrationCleanupIfRequested(true) { true }
+    ) { error in
+      XCTAssertTrue(error is LegacyMigrationCleanupError)
+    }
+  }
+
+  func testMigrationCleanupCompletionPreservesNotNeededWhenNoDataRemains() {
+    XCTAssertNoThrow(
+      try RNPingBindingCommon.verifyMigrationCleanupIfRequested(true) { false }
+    )
+  }
+
+  func testMigrationCleanupDisablingSkipsVerification() {
+    XCTAssertNoThrow(
+      try RNPingBindingCommon.verifyMigrationCleanupIfRequested(false) {
+        XCTFail("Cleanup-disabled migration must not query legacy cleanup")
+        return true
+      }
+    )
+  }
+
+  func testMigrationCleanupReadErrorIsPreserved() {
+    XCTAssertThrowsError(
+      try RNPingBindingCommon.verifyMigrationCleanupIfRequested(true) {
+        try RNPingBindingCommon.parseLegacyKeychainReadStatus(errSecMissingEntitlement)
+      }
+    ) { error in
+      guard let readError = error as? LegacyKeychainReadError else {
+        return XCTFail("Expected the original Keychain read error")
+      }
+      XCTAssertEqual(readError.status, errSecMissingEntitlement)
+    }
+  }
+
   func testMapMigrationErrorNormalizesNoLegacyDataFound() {
     let outcome = RNPingBindingCommon.mapMigrationError(.noLegacyDataFound)
     guard case .notNeeded = outcome else {

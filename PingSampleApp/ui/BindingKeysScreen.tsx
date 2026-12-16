@@ -5,7 +5,7 @@
  * of the MIT license. See the LICENSE file for details.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -39,7 +39,10 @@ export default function BindingKeysScreen(): React.ReactElement {
   const [status, setStatus] = useState<KeyListStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [migrating, setMigrating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [migrationResult, setMigrationResult] = useState<string | null>(null);
+  const operationInFlight = useRef(false);
+  const operationPending = migrating || deleting;
 
   const fetchKeys = useCallback(async (): Promise<void> => {
     setStatus('loading');
@@ -65,6 +68,8 @@ export default function BindingKeysScreen(): React.ReactElement {
   // must run before any Journey client creation; do not select it on this
   // late-binding screen. See packages/binding/MIGRATION.md.
   const handleMigrate = async () => {
+    if (operationInFlight.current) return;
+    operationInFlight.current = true;
     setMigrating(true);
     setError(null);
     setMigrationResult(null);
@@ -76,27 +81,36 @@ export default function BindingKeysScreen(): React.ReactElement {
       setError(formatError(err));
       setStatus('error');
     } finally {
+      operationInFlight.current = false;
       setMigrating(false);
     }
   };
 
   const handleDelete = (key: UserKeyOption) => {
+    if (operationInFlight.current) return;
     Alert.alert('Delete Key', `Delete binding key for "${key.username}"?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: () => {
+          if (operationInFlight.current) return;
+          operationInFlight.current = true;
+          setDeleting(true);
           deleteKey(key)
             .then(() => fetchKeys())
-            .catch((err: unknown) => Alert.alert('Error', formatError(err)));
+            .catch((err: unknown) => Alert.alert('Error', formatError(err)))
+            .finally(() => {
+              operationInFlight.current = false;
+              setDeleting(false);
+            });
         },
       },
     ]);
   };
 
   const handleDeleteAll = () => {
-    if (keys.length === 0) return;
+    if (keys.length === 0 || operationInFlight.current) return;
     Alert.alert(
       'Delete All Keys',
       'Delete all locally stored binding keys? This cannot be undone.',
@@ -106,9 +120,16 @@ export default function BindingKeysScreen(): React.ReactElement {
           text: 'Delete All',
           style: 'destructive',
           onPress: () => {
+            if (operationInFlight.current) return;
+            operationInFlight.current = true;
+            setDeleting(true);
             deleteAllKeys()
               .then(() => fetchKeys())
-              .catch((err: unknown) => Alert.alert('Error', formatError(err)));
+              .catch((err: unknown) => Alert.alert('Error', formatError(err)))
+              .finally(() => {
+                operationInFlight.current = false;
+                setDeleting(false);
+              });
           },
         },
       ],
@@ -123,7 +144,7 @@ export default function BindingKeysScreen(): React.ReactElement {
       <Pressable
         testID="binding-migrate-btn"
         onPress={handleMigrate}
-        disabled={migrating}
+        disabled={operationPending}
         style={commonStyles.buttonPrimary}
       >
         <Text style={commonStyles.buttonText}>
@@ -150,13 +171,15 @@ export default function BindingKeysScreen(): React.ReactElement {
           <Pressable
             testID="binding-keys-delete-all"
             onPress={handleDeleteAll}
-            disabled={keys.length === 0}
+            disabled={operationPending || keys.length === 0}
             style={commonStyles.deviceIconButton}
           >
             <MaterialIcon
               name="delete-sweep"
               size={24}
-              color={keys.length === 0 ? '#BDBDBD' : colors.error}
+              color={
+                operationPending || keys.length === 0 ? '#BDBDBD' : colors.error
+              }
             />
           </Pressable>
         </View>
@@ -182,6 +205,7 @@ export default function BindingKeysScreen(): React.ReactElement {
                   key={item.id}
                   userKey={item}
                   onDelete={handleDelete}
+                  disabled={operationPending}
                 />
               </View>
             ))}
@@ -195,11 +219,13 @@ export default function BindingKeysScreen(): React.ReactElement {
 type BindingKeyRowProps = {
   userKey: UserKeyOption;
   onDelete: (key: UserKeyOption) => void;
+  disabled: boolean;
 };
 
 function BindingKeyRow({
   userKey,
   onDelete,
+  disabled,
 }: BindingKeyRowProps): React.ReactElement {
   return (
     <View
@@ -220,9 +246,14 @@ function BindingKeyRow({
       <Pressable
         testID={`binding-key-delete-${userKey.id}`}
         onPress={() => onDelete(userKey)}
+        disabled={disabled}
         style={commonStyles.deviceIconButton}
       >
-        <MaterialIcon name="delete" size={20} color={colors.error} />
+        <MaterialIcon
+          name="delete"
+          size={20}
+          color={disabled ? '#BDBDBD' : colors.error}
+        />
       </Pressable>
     </View>
   );

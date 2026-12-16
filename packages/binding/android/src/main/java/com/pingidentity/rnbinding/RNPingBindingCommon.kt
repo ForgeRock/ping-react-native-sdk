@@ -15,7 +15,7 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.ReadableType
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.pingidentity.android.ContextProvider
-import com.pingidentity.device.binding.UserKey
+
 import com.pingidentity.device.binding.UserKeysStorage
 import com.pingidentity.device.binding.journey.DeviceBindingCallback
 import com.pingidentity.device.binding.journey.DeviceSigningVerifierCallback
@@ -37,6 +37,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.locks.ReentrantLock
@@ -66,8 +68,10 @@ object RNPingBindingCommon {
   private var migrationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private val migrationLock = ReentrantLock()
+  private val migrationExecutionMutex = Mutex()
   private val migrationObservers = CopyOnWriteArraySet<String>()
   private var migrationTask: Deferred<MigrationOutcome>? = null
+  private var terminalMigrationFailure: Throwable? = null
 
   private val userKeysStorage: UserKeysStorage by lazy { UserKeysStorage() }
 
@@ -81,7 +85,9 @@ object RNPingBindingCommon {
 
   @VisibleForTesting
   @JvmSynthetic
-  internal var migrationProvider: () -> Migration = { LegacyBindingMigration.migration }
+  internal var migrationProvider: ((() -> Unit) -> Migration) = { onMetadataMigrated ->
+    LegacyBindingMigration.migration(onMetadataMigrated)
+  }
 
   @VisibleForTesting
   @JvmSynthetic
@@ -137,6 +143,7 @@ object RNPingBindingCommon {
       reactContext?.clear()
       reactContext = null
       migrationTask = null
+      terminalMigrationFailure = null
       migrationObservers.clear()
     }
   }
@@ -248,7 +255,7 @@ object RNPingBindingCommon {
       return
     }
     scope.launchBridge(promise, BindingErrorCodes.BINDING_SIGN_ERROR) {
-      awaitLegacyMigration(requireApplicationContext())
+      awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val index = parseCallbackIndex(options)
       val callback = resolveDeviceSigningVerifierCallback(journeyId, index)
       if (callback == null) {
@@ -259,6 +266,8 @@ object RNPingBindingCommon {
       }
       val jsSigningAlgorithm = parseStringOption(options, "signingAlgorithm")
       val jsClaims = parseClaims(options)
+      // The native callback retains clientError after a failed attempt.
+      callback.clientError = ""
       callback.sign {
         logger = resolvedLogger ?: Logger.NONE
         jsSigningAlgorithm?.let { signingAlgorithm = it }
@@ -271,8 +280,15 @@ object RNPingBindingCommon {
           userKeySelector { keys -> bridgeUserKeySelector(reactContext, keys) }
         }
       }.fold(
-        onSuccess = {
-          if (!rejectSignClientError(promise, callback.clientError)) {
+        onSuccess = { jws ->
+          if (jws.isBlank()) {
+            rejectWithError(
+              promise,
+              BindingErrorCodes.BINDING_SIGN_ERROR,
+              "Native signing returned no JWS.",
+              throwable = null,
+            )
+          } else if (!rejectSignClientError(promise, callback.clientError)) {
             promise.resolve(createJourneyResultPayload("success"))
           }
         },
@@ -290,7 +306,7 @@ object RNPingBindingCommon {
   @JvmStatic
   fun getAllKeys(promise: Promise) {
     scope.launchBridge(promise, BindingErrorCodes.BINDING_ERROR) {
-      awaitLegacyMigration(requireApplicationContext())
+      awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val storage = userKeysStorage
       val result = Arguments.createArray().apply {
         storage.findAll().forEach { key ->
@@ -310,7 +326,7 @@ object RNPingBindingCommon {
   @JvmStatic
   fun deleteKey(userId: String, keyId: String, promise: Promise) {
     scope.launchBridge(promise, BindingErrorCodes.BINDING_KEY_DELETE_ERROR) {
-      awaitLegacyMigration(requireApplicationContext())
+      awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val storage = userKeysStorage
       val key = storage.findAll().firstOrNull { it.id == keyId && it.userId == userId }
       if (key == null) {
@@ -328,7 +344,7 @@ object RNPingBindingCommon {
   @JvmStatic
   fun deleteAllKeys(promise: Promise) {
     scope.launchBridge(promise, BindingErrorCodes.BINDING_KEY_DELETE_ERROR) {
-      awaitLegacyMigration(requireApplicationContext())
+      awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val storage = userKeysStorage
       val errors = mutableListOf<String>()
       storage.findAll().forEach { key ->
@@ -354,10 +370,11 @@ object RNPingBindingCommon {
    * Android migrates automatically at app startup through [RNPingBindingMigrationProvider].
    * Explicit calls share any in-flight attempt. After it completes, a new explicit call
    * starts a new idempotent attempt so it observes the current legacy storage.
-   * Failed attempts are retired, allowing subsequent calls to restart the shared attempt.
+   * Failed attempts are retired. Explicit calls can retry; strict binding remains gated
+   * until an attempt succeeds. Ordinary existing-key operations do not retry silently.
    *
-   * Resolves `{ type: "migrated", message? }` only when destination storage gains a
-   * new user ID, or `{ type: "not-needed" }` when the attempt writes no new keys.
+   * Resolves `{ type: "migrated", message? }` only when this attempt inserts expected
+   * legacy metadata, or `{ type: "not-needed" }` when no such insertion occurs.
    *
    * @param options JS options map: callId, accessGroup, cleanupLegacyData.
    * @param config Per-call runtime configuration map: loggerId, userKeyStorageId.
@@ -419,25 +436,34 @@ object RNPingBindingCommon {
    * Suspends until the shared startup migration completes.
    *
    * Concurrent callers share one native attempt. Explicit calls request a new attempt
-   * after the previous one completes; ordinary binding and storage gates reuse that result.
-   * Native step failures fail every waiting bridge operation; callers are not allowed
-   * to bind, sign, read, or delete against partially migrated storage.
+   * after the previous one completes; ordinary operations reuse that result.
+   * A retained failure blocks new binding without repeating migration. Existing-key
+   * read, sign, and delete operations instead use the storage left by that attempt.
    *
    * @param appContext Android application context.
-   * @param callId Explicit caller's progress correlation ID, or null for startup callers.
-   * @param startNewAfterCompletion Whether this caller needs to inspect current legacy data.
-   * @return The destination write result and optional native success message.
+   * @param callId Explicit caller's progress correlation ID, or null for other callers.
+   * @param startNewAfterCompletion Whether this caller requests a fresh native attempt.
+   * @param allowFailedMigration Whether an existing-key operation may proceed after failure.
+   * @return The metadata insertion result and optional native success message.
+   * @throws Throwable A shared attempt's failure, also propagated to subsequent binding gates.
    */
   private suspend fun awaitLegacyMigration(
     appContext: Context,
     callId: String? = null,
     startNewAfterCompletion: Boolean = false,
+    allowFailedMigration: Boolean = false,
   ): MigrationOutcome {
     val task = migrationLock.withLock {
       coroutineContext.ensureActive()
       callId?.let(migrationObservers::add)
       if (startNewAfterCompletion && migrationTask?.isCompleted == true) {
         migrationTask = null
+      }
+      if (!startNewAfterCompletion && migrationTask == null) {
+        terminalMigrationFailure?.let { failure ->
+          if (allowFailedMigration) return MigrationOutcome(false, null)
+          throw failure
+        }
       }
       migrationTask ?: migrationScope.async {
         runLegacyMigration(appContext)
@@ -451,7 +477,15 @@ object RNPingBindingCommon {
       throw exception
     } catch (exception: Throwable) {
       retireFailedMigration(task)
-      throw exception
+      if (allowFailedMigration) {
+        Logger.STANDARD.w(
+          "Legacy binding migration failed; continuing with existing current keys.",
+          exception,
+        )
+        MigrationOutcome(false, null)
+      } else {
+        throw exception
+      }
     } finally {
       callId?.let(migrationObservers::remove)
     }
@@ -469,42 +503,48 @@ object RNPingBindingCommon {
     }
   }
 
-  /** Runs the native migration and measures its actual destination-storage effect. */
-  private suspend fun runLegacyMigration(appContext: Context): MigrationOutcome {
-    val existingUserIds = userKeysStorage.findAll().map { it.userId }.toSet()
-    var migrated = false
-    var message: String? = null
-    var finished = false
-    migrationProvider().migrate(appContext).collect { progress ->
-      when (progress) {
-        is MigrationProgress.Started -> emitMigrationProgress(
-          appContext, "started", null, null, null)
+  /** Runs one native attempt at a time and reports its exact metadata insertions. */
+  private suspend fun runLegacyMigration(appContext: Context): MigrationOutcome =
+    migrationExecutionMutex.withLock {
+      var migrated = false
+      var message: String? = null
+      var finished = false
+      try {
+        migrationProvider { migrated = true }.migrate(appContext).collect { progress ->
+          when (progress) {
+            is MigrationProgress.Started -> emitMigrationProgress(
+              appContext, "started", null, null, null)
 
-        is MigrationProgress.InProgress -> emitMigrationProgress(
-          appContext, "in-progress", progress.message,
-          progress.currentStep, progress.totalSteps)
+            is MigrationProgress.InProgress -> emitMigrationProgress(
+              appContext, "in-progress", progress.message,
+              progress.currentStep, progress.totalSteps)
 
-        is MigrationProgress.StepCompleted -> emitMigrationProgress(
-          appContext, "step-completed", progress.step.description, null, null)
+            is MigrationProgress.StepCompleted -> emitMigrationProgress(
+              appContext, "step-completed", progress.step.description, null, null)
 
-        is MigrationProgress.Success -> {
-          // Native MigrationProgress.Success also follows an ABORT. saveAll only adds
-          // legacy users absent from destination storage, so their IDs identify new writes.
-          migrated = userKeysStorage.findAll().any { it.userId !in existingUserIds }
-          message = progress.message
-          emitMigrationProgress(appContext, "success", progress.message, null, null)
-          finished = true
+            is MigrationProgress.Success -> {
+              message = progress.message
+              emitMigrationProgress(appContext, "success", progress.message, null, null)
+              finished = true
+            }
+
+            is MigrationProgress.Error -> {
+              emitMigrationProgress(appContext, "error", progress.error.localizedMessage, null, null)
+              throw progress.error
+            }
+          }
         }
-
-        is MigrationProgress.Error -> {
-          emitMigrationProgress(appContext, "error", progress.error.localizedMessage, null, null)
-          throw progress.error
-        }
+        check(finished) { "Native migration completed without a terminal result." }
+        migrationLock.withLock { terminalMigrationFailure = null }
+        MigrationOutcome(migrated, message)
+      } catch (exception: CancellationException) {
+        // Invalidation already clears retained failure state for the replacement lifecycle.
+        throw exception
+      } catch (exception: Throwable) {
+        migrationLock.withLock { terminalMigrationFailure = exception }
+        throw exception
       }
     }
-    check(finished) { "Native migration completed without a terminal result." }
-    return MigrationOutcome(migrated, message)
-  }
 
   /** Emits progress to each explicit caller waiting on the shared native attempt. */
   private fun emitMigrationProgress(
