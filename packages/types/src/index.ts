@@ -296,6 +296,11 @@ export class PingError extends Error {
    *
    * @param raw - Caught value, typically a native bridge rejection.
    * @returns The client error name, or `undefined` when the rejection carries none.
+   * @example
+   * ```ts
+   * const rawRejection = { userInfo: { clientError: 'Abort' } };
+   * const clientError = PingError.clientErrorFrom(rawRejection); // 'Abort'
+   * ```
    * @public
    */
   static clientErrorFrom(raw: unknown): string | undefined {

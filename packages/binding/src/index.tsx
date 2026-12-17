@@ -207,7 +207,9 @@ export function createBindingClient(config: BindingConfig = {}): BindingClient {
      * @returns A promise that resolves when callback execution succeeds.
      * @throws {BindingError} When the ceremony cannot start
      * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`) or fails after
-     * native signing starts.
+     * native signing starts. Reserved claim names are rejected before native
+     * signing with `BINDING_INVALID_CONFIG`, type `argument_error`, and no
+     * `clientError`.
      *
      * @example
      * ```ts
@@ -227,17 +229,18 @@ export function createBindingClient(config: BindingConfig = {}): BindingClient {
     ): Promise<BindingJourneyResult> {
       logger.info('Binding signForJourney requested');
       try {
+        const nativeOptions = toNativeSignOptions({
+          index: options.index,
+          claims: options.claims,
+          signingAlgorithm: options.signingAlgorithm,
+          appPin: options.appPin,
+          biometric: options.biometric,
+          jwt: options.jwt,
+        });
         const journeyId = await journey.getId();
         const result = await getNativeModule().signForJourney(
           journeyId,
-          toNativeSignOptions({
-            index: options.index,
-            claims: options.claims,
-            signingAlgorithm: options.signingAlgorithm,
-            appPin: options.appPin,
-            biometric: options.biometric,
-            jwt: options.jwt,
-          }),
+          nativeOptions,
           toNativeConfigOptions(resolvedConfig),
         );
         logger.debug('Binding signForJourney success');

@@ -23,15 +23,20 @@ jest.mock('react-native', () => ({
   },
 }));
 
-jest.mock('../NativeRNPingBinding', () => ({
-  __esModule: true,
-  getNativeModule: jest.fn(),
-  toNativeConfigOptions: jest.fn((options) => options),
-  toNativeBindOptions: jest.fn((options) => options),
-  toNativeSignOptions: jest.fn((options) => options),
-  fromNativeJourneyResult: jest.fn((result) => result),
-  fromNativeUserKeys: jest.fn((result) => result),
-}));
+jest.mock('../NativeRNPingBinding', () => {
+  const actual = jest.requireActual(
+    '../NativeRNPingBinding',
+  ) as typeof import('../NativeRNPingBinding');
+  return {
+    __esModule: true,
+    getNativeModule: jest.fn(),
+    toNativeConfigOptions: jest.fn((options) => options),
+    toNativeBindOptions: jest.fn((options) => options),
+    toNativeSignOptions: jest.fn(actual.toNativeSignOptions),
+    fromNativeJourneyResult: jest.fn((result) => result),
+    fromNativeUserKeys: jest.fn((result) => result),
+  };
+});
 
 import { getNativeModule } from '../NativeRNPingBinding';
 
@@ -220,6 +225,33 @@ describe('Binding API', () => {
       },
     );
   });
+
+  it.each(['sub', 'exp', 'iat', 'nbf', 'iss', 'challenge'])(
+    'signForJourney rejects reserved claim %s before native signing',
+    async (claimName) => {
+      const signNative = jest.fn();
+      (getNativeModule as jest.Mock).mockReturnValue({
+        signForJourney: signNative,
+      });
+      const journey = {
+        getId: jest.fn().mockRejectedValue(new Error('journey unavailable')),
+      };
+      const client = createBindingClient();
+
+      const err = await client
+        .signForJourney(journey, { claims: { [claimName]: 'value' } })
+        .catch((error) => error);
+
+      expect(err).toBeInstanceOf(BindingError);
+      expect(err).toMatchObject({
+        code: 'BINDING_INVALID_CONFIG',
+        type: 'argument_error',
+      });
+      expect(err.clientError).toBeUndefined();
+      expect(journey.getId).not.toHaveBeenCalled();
+      expect(signNative).not.toHaveBeenCalled();
+    },
+  );
 
   it('signForJourney rejects when native rejects', async () => {
     const nativeError = {

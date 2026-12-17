@@ -6,12 +6,13 @@
  */
 import type { TurboModule } from 'react-native';
 import { NativeModules, TurboModuleRegistry } from 'react-native';
-import type {
-  BindingClientConfig,
-  BindingJourneyBindOptions,
-  BindingJourneyResult,
-  BindingJourneySignOptions,
-  UserKeyOption,
+import {
+  BindingError,
+  type BindingClientConfig,
+  type BindingJourneyBindOptions,
+  type BindingJourneyResult,
+  type BindingJourneySignOptions,
+  type UserKeyOption,
 } from './types';
 
 /**
@@ -39,6 +40,8 @@ export interface Spec extends TurboModule {
    * @param options - Bind callback execution options.
    * @param config - Per-client binding runtime configuration payload.
    * @returns A promise that resolves to a Journey success payload.
+   * @throws A native bridge rejection when binding cannot start or fails during
+   * native execution.
    */
   bindForJourney(
     journeyId: string,
@@ -58,6 +61,8 @@ export interface Spec extends TurboModule {
    * @param options - Sign callback execution options.
    * @param config - Per-client binding runtime configuration payload.
    * @returns A promise that resolves to a Journey success payload.
+   * @throws A native bridge rejection when signing cannot start or fails during
+   * native execution.
    */
   signForJourney(
     journeyId: string,
@@ -174,15 +179,36 @@ export function toNativeBindOptions(
   return options as unknown as Record<string, unknown>;
 }
 
+const RESERVED_CLAIM_NAMES = new Set([
+  'sub',
+  'exp',
+  'iat',
+  'nbf',
+  'iss',
+  'challenge',
+]);
+
 /**
- * Casts sign options to a codegen-compatible object.
+ * Casts sign options to a codegen-compatible object after validating custom claims.
  *
  * @param options - Journey sign callback execution options.
  * @returns Codegen-compatible object.
+ * @throws {BindingError} With code `BINDING_INVALID_CONFIG` and type
+ * `argument_error` when custom claims contain a reserved JWT claim name.
  */
 export function toNativeSignOptions(
   options: BindingJourneySignOptions,
 ): Record<string, unknown> {
+  const reservedClaimNames = Object.keys(options.claims ?? {}).filter((name) =>
+    RESERVED_CLAIM_NAMES.has(name),
+  );
+  if (reservedClaimNames.length > 0) {
+    throw new BindingError(
+      `Reserved claim names are not allowed: ${reservedClaimNames.join(', ')}`,
+      'BINDING_INVALID_CONFIG',
+      'argument_error',
+    );
+  }
   return options as unknown as Record<string, unknown>;
 }
 

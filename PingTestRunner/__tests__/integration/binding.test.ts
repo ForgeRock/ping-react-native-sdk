@@ -98,15 +98,20 @@ async function loadBinding(nativeMock: NativeBindingMock): Promise<{
       ),
     },
   }));
-  jest.doMock('../../../packages/binding/src/NativeRNPingBinding', () => ({
-    __esModule: true,
-    getNativeModule: jest.fn(() => nativeMock),
-    toNativeBindOptions: jest.fn((options: unknown) => options),
-    toNativeSignOptions: jest.fn((options: unknown) => options),
-    toNativeConfigOptions: jest.fn((config: unknown) => config),
-    fromNativeJourneyResult: jest.fn((result: unknown) => result),
-    fromNativeUserKeys: jest.fn((result: unknown) => result),
-  }));
+  jest.doMock('../../../packages/binding/src/NativeRNPingBinding', () => {
+    const actual = jest.requireActual(
+      '../../../packages/binding/src/NativeRNPingBinding',
+    ) as typeof import('../../../packages/binding/src/NativeRNPingBinding');
+    return {
+      __esModule: true,
+      getNativeModule: jest.fn(() => nativeMock),
+      toNativeBindOptions: jest.fn((options: unknown) => options),
+      toNativeSignOptions: jest.fn(actual.toNativeSignOptions),
+      toNativeConfigOptions: jest.fn((config: unknown) => config),
+      fromNativeJourneyResult: jest.fn((result: unknown) => result),
+      fromNativeUserKeys: jest.fn((result: unknown) => result),
+    };
+  });
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const mod = require('@ping-identity/rn-binding');
   return { mod, emittedHandlers };
@@ -398,6 +403,29 @@ describe('@ping-identity/rn-binding — integration', () => {
         expect.any(Object),
       );
     });
+
+    it.each(['sub', 'exp', 'iat', 'nbf', 'iss', 'challenge'])(
+      'rejects reserved claim %s before Journey or native resolution',
+      async (claimName) => {
+        const mock = makeMock();
+        const { mod } = await loadBinding(mock);
+        const client = mod.createBindingClient();
+        const journey = makeJourney();
+
+        const error = await client
+          .signForJourney(journey, { claims: { [claimName]: 'value' } })
+          .catch((cause: unknown) => cause);
+
+        expect(error).toBeInstanceOf(mod.BindingError);
+        expect(error).toMatchObject({
+          code: 'BINDING_INVALID_CONFIG',
+          type: 'argument_error',
+        });
+        expect(error.clientError).toBeUndefined();
+        expect(journey.getId).not.toHaveBeenCalled();
+        expect(mock.signForJourney).not.toHaveBeenCalled();
+      },
+    );
 
     it('forwards signingAlgorithm to native', async () => {
       const mock = makeMock();

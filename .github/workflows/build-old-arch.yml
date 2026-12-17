@@ -95,6 +95,14 @@ jobs:
           path: ${{ env.IOS_TESTRUNNER_DIR }}/build/oldarch-dd
           key: ${{ runner.os }}-oldarch-xcode-${{ env.XCODE_VERSION }}-deriveddata-${{ hashFiles('PingTestRunner/ios/Podfile.lock', 'PingTestRunner/ios/PingTestRunner.xcodeproj/project.pbxproj', 'PingTestRunner/ios/PingTestRunner.xcodeproj/xcshareddata/xcschemes/RNPackagesTests.xcscheme', 'packages/*/*.podspec', 'packages/*/ios/**/*.swift', 'packages/*/ios/**/*.{m,mm,h,cpp}') }}
 
+      # Keep restored build products, but always rebuild Clang modules and SDK
+      # stat caches because their mtimes can be stale after a runner-image update.
+      # This must run after Xcode selection so the active SDK is final.
+      - name: Reset Xcode module caches
+        run: |
+          rm -rf "${{ github.workspace }}/${{ env.IOS_TESTRUNNER_DIR }}/build/oldarch-dd/ModuleCache.noindex"
+          rm -rf "${{ github.workspace }}/${{ env.IOS_TESTRUNNER_DIR }}/build/oldarch-dd/SDKStatCaches.noindex"
+
       # The Podfile hardcodes RCT_NEW_ARCH_ENABLED = "1". An exported env value
       # cannot override a Ruby assignment, so patch the line in the checkout
       # (never committed) before pod install.
@@ -103,7 +111,7 @@ jobs:
         run: |
           sed -i.bak "s/ENV\['RCT_NEW_ARCH_ENABLED'\] = \"1\"/ENV['RCT_NEW_ARCH_ENABLED'] = \"0\"/" Podfile
           grep -n "RCT_NEW_ARCH_ENABLED.*\"0\"" Podfile
-          bundle exec pod install
+          bundle exec pod install --repo-update
 
       # PingTestRunner has no MLKit dependencies, so it builds for the simulator
       # exactly like the New Architecture unit-test job.

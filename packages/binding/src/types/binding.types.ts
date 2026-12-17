@@ -167,7 +167,8 @@ export type BindingJourneySignOptions = {
    *
    * @remarks
    * Reserved claim names (`sub`, `exp`, `iat`, `nbf`, `iss`, `challenge`) are
-   * not allowed and will cause the operation to fail.
+   * not allowed and cause a `BINDING_INVALID_CONFIG` rejection with type
+   * `argument_error` before native signing starts. No `clientError` is set.
    */
   claims?: Record<string, unknown>;
   /**
@@ -295,7 +296,9 @@ export interface BindingClient {
    * @returns A promise that resolves when callback execution succeeds.
    * @throws {BindingError} When the ceremony cannot start
    * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`) or fails after
-   * native signing starts.
+   * native signing starts. Reserved claim names are rejected before native
+   * signing with `BINDING_INVALID_CONFIG`, type `argument_error`, and no
+   * `clientError`.
    *
    * @example
    * ```ts
@@ -359,9 +362,10 @@ export class BindingError extends PingError {
    * example `'Abort'` after a user cancellation.
    *
    * @remarks
-   * `undefined` when the failure happened before native execution started
-   * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`) and for key
-   * management rejections. It is the value the server receives and can
+   * `undefined` for rejections before native execution
+   * (`BINDING_UI_UNAVAILABLE`, `BINDING_CALLBACK_NOT_FOUND`, and reserved-claim
+   * `BINDING_INVALID_CONFIG`), and for key management rejections.
+   * Otherwise it is the value the server receives and can
    * intentionally disagree with `code`, which is the bridge-local
    * classification and differs between iOS and Android for the same failure.
    */

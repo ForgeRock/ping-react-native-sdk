@@ -129,6 +129,7 @@ jobs:
               - 'yarn.lock'
               - 'PingTestRunner/**'
               - '.github/workflows/build-old-arch.yml'
+              - '.github/workflows/ci.yml'
               - '.github/actions/setup-proj/**'
 
   # Build PingTestRunner (which consumes every package) with the classic bridge

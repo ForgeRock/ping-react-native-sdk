@@ -1,5 +1,7 @@
 ---
 '@ping-identity/rn-binding': minor
+'@ping-identity/rn-core': patch
+'@ping-identity/rn-fido': patch
 ---
 
-feat(rn-binding): expose `BindingError.clientError` on failed device bind and sign ceremonies and document how to submit them to the server (SDKS-5530)
+feat(rn-binding): expose `BindingError.clientError`, clear stale Android callback errors between ceremonies, reject reserved custom claims before native signing, and share native client-error extraction with rn-core and rn-fido (SDKS-5530)

@@ -129,6 +129,8 @@ object RNPingBindingCommon {
       }
       val jsDeviceName = parseStringOption(options, "deviceName")
       val jsSigningAlgorithm = parseStringOption(options, "signingAlgorithm")
+      // Native success does not clear a client error recorded by an earlier failed attempt.
+      callback.clientError = ""
       callback.bind {
         logger = resolvedLogger ?: Logger.NONE
         jsDeviceName?.let { deviceName = it }
@@ -183,6 +185,8 @@ object RNPingBindingCommon {
       }
       val jsSigningAlgorithm = parseStringOption(options, "signingAlgorithm")
       val jsClaims = parseClaims(options)
+      // Native success does not clear a client error recorded by an earlier failed attempt.
+      callback.clientError = ""
       callback.sign {
         logger = resolvedLogger ?: Logger.NONE
         jsSigningAlgorithm?.let { signingAlgorithm = it }

@@ -31,6 +31,7 @@ import com.pingidentity.device.binding.journey.DeviceSigningVerifierCallback
 import com.pingidentity.device.binding.journey.toClientError
 import com.pingidentity.rncore.CoreRuntime
 import io.mockk.coEvery
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -351,7 +352,7 @@ class RNPingBindingTest {
    * whose recorded client error is [nativeClientError], and returns the settled promise.
    */
   private fun rejectSign(error: Throwable, nativeClientError: String): TestPromise {
-    val callback = mockk<DeviceSigningVerifierCallback>()
+    val callback = mockk<DeviceSigningVerifierCallback>(relaxed = true)
     coEvery { callback.sign(any()) } returns Result.failure(error)
     every { callback.clientError } returns nativeClientError
     CoreRuntime.journeyCallbackResolver = { listOf(callback) }
@@ -368,7 +369,7 @@ class RNPingBindingTest {
    * whose recorded client error is [nativeClientError], and returns the settled promise.
    */
   private fun rejectBind(error: Throwable, nativeClientError: String): TestPromise {
-    val callback = mockk<DeviceBindingCallback>()
+    val callback = mockk<DeviceBindingCallback>(relaxed = true)
     coEvery { callback.bind(any()) } returns Result.failure(error)
     every { callback.clientError } returns nativeClientError
     CoreRuntime.journeyCallbackResolver = { listOf(callback) }
@@ -651,7 +652,7 @@ class RNPingBindingTest {
    */
   @Test
   fun signForJourneySuccessResolvesWithoutRejection() {
-    val callback = mockk<DeviceSigningVerifierCallback>()
+    val callback = mockk<DeviceSigningVerifierCallback>(relaxed = true)
     coEvery { callback.sign(any()) } returns Result.success("jws")
     CoreRuntime.journeyCallbackResolver = { listOf(callback) }
     val promise = TestPromise()
@@ -661,6 +662,44 @@ class RNPingBindingTest {
     assertTrue(promise.await(timeoutMs = 5_000))
     assertNotNull(promise.resolvedValue)
     assertNull(promise.rejectedCode)
+  }
+
+  /**
+   * A sign retry clears a previously recorded client error before starting the ceremony.
+   */
+  @Test
+  fun signForJourneyClearsClientErrorBeforeSigning() {
+    val callback = mockk<DeviceSigningVerifierCallback>(relaxed = true)
+    coEvery { callback.sign(any()) } returns Result.success("jws")
+    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.signForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), promise)
+
+    assertTrue(promise.await(timeoutMs = 5_000))
+    coVerifyOrder {
+      callback.clientError = ""
+      callback.sign(any())
+    }
+  }
+
+  /**
+   * A bind retry clears a previously recorded client error before starting the ceremony.
+   */
+  @Test
+  fun bindForJourneyClearsClientErrorBeforeBinding() {
+    val callback = mockk<DeviceBindingCallback>(relaxed = true)
+    coEvery { callback.bind(any()) } returns Result.success("jws")
+    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
+    val promise = TestPromise()
+
+    RNPingBindingCommon.bindForJourney("journey-1", JavaOnlyMap(), JavaOnlyMap(), promise)
+
+    assertTrue(promise.await(timeoutMs = 5_000))
+    coVerifyOrder {
+      callback.clientError = ""
+      callback.bind(any())
+    }
   }
 
   /**

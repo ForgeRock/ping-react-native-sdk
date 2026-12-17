@@ -153,6 +153,8 @@ public class RNPingBindingCommon: NSObject {
       let parsedJwt = parseJwtOptions(options)
       let resolvedUserKeyStorage = await resolveUserKeyStorageFromCore(userKeyStorageId)
 
+      // TODO-PARITY SDKS-5815: Native success retains the previous clientError;
+      // no public reset is available. Do not retry the same callback after a failure.
       let result = await callback.bind { @Sendable config in
         setLoggerIfSupported(config as AnyObject, logger: resolvedLogger)
         if let name = jsDeviceName { config.deviceName = name }
@@ -243,6 +245,8 @@ public class RNPingBindingCommon: NSObject {
       let parsedJwt = parseJwtOptions(options)
       let resolvedUserKeyStorage = await resolveUserKeyStorageFromCore(userKeyStorageId)
 
+      // TODO-PARITY SDKS-5815: Native success retains the previous clientError;
+      // no public reset is available. Do not retry the same callback after a failure.
       let result = await callback.sign { @Sendable config in
         setLoggerIfSupported(config as AnyObject, logger: resolvedLogger)
         if !jsClaims.isEmpty { config.claims = jsClaims }

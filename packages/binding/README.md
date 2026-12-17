@@ -421,6 +421,7 @@ The client holds only stateful, shared concerns. Per-operation options are passe
 | `jwt`              | `BindingJwtConfig`           | —         | JWT proof timing options.                                                    |
 
 Reserved claim names (`sub`, `exp`, `iat`, `nbf`, `iss`, `challenge`) cannot be used in `claims`.
+They are rejected before native signing with `BINDING_INVALID_CONFIG` and no `clientError`.
 
 ### `BindingAppPinConfig`
 
@@ -467,11 +468,11 @@ Stable error codes:
 | `BINDING_UNSUPPORTED_DEVICE` | Device lacks the hardware or OS capabilities required for binding.                                                                                                             |
 | `BINDING_NOT_REGISTERED`     | No local key found for this user on this device — device must be bound first.                                                                                                  |
 | `BINDING_KEY_INVALIDATED`    | The signing key on this device is no longer usable — typically caused by a biometric enrollment change. The user must re-bind; their account and other devices are unaffected. |
-| `BINDING_AUTH_FAILED`        | Authentication failed — wrong fingerprint, wrong PIN, or biometric lockout. The key is intact and the operation can be retried.                                                |
+| `BINDING_AUTH_FAILED`        | Authentication failed — wrong fingerprint, wrong PIN, or biometric lockout. The key may be intact. Do not retry on the same node on iOS; a previous `clientError` can persist. |
 | `BINDING_UI_UNAVAILABLE`     | No foreground Activity (Android) or UIWindowScene (iOS) available.                                                                                                             |
 | `BINDING_CALLBACK_NOT_FOUND` | No matching Journey callback found for the given journey id and index.                                                                                                         |
 | `BINDING_INVALID_CONFIG`     | Reserved claim names were used in `claims`, or another configuration error.                                                                                                    |
-| `BINDING_KEY_READ_ERROR`     | `getAllKeys` could not read the locally stored keys.                                                                                                                           |
+| `BINDING_KEY_READ_ERROR`     | `getAllKeys` could not read the locally stored keys on iOS. Android uses `BINDING_ERROR` for this failure.                                                                     |
 | `BINDING_KEY_DELETE_ERROR`   | `deleteKey` could not find the specified key in local storage.                                                                                                                 |
 
 ### Handling key invalidation
@@ -518,17 +519,21 @@ try {
   if (!(err instanceof BindingError) || err.clientError === undefined) {
     throw err;
   }
-  // Optional: stop the flow on Abort instead of letting the server route.
-  // if (err.clientError === 'Abort') throw err;
+  // Optional: stop on cancellation, not other Abort outcomes.
+  // if (err.code === 'BINDING_CANCELLED' && err.clientError === 'Abort') {
+  //   throw err;
+  // }
 }
 // The callback now carries the clientError for the server.
 return journey.next({});
 ```
 
 Check `clientError`, not `code`, to interpret a failure: `code` can differ between iOS and Android
-for the same user action. `bindForJourney` rejections carry `clientError` the same way. Do not
-retry `signForJourney` on the same node and then call `next` after a successful retry: a previously
-stored `clientError` is not cleared on success.
+for the same user action. `bindForJourney` rejections carry `clientError` the same way.
+On Android, the bridge clears a previously recorded `clientError` before each bind or sign attempt.
+On iOS, the native SDK does not clear it on success, so do not retry a ceremony on the same node and
+then call `next`: the server can receive the new result together with the earlier `clientError`.
+Invoke ceremonies serially; concurrent calls on the same callback can overwrite its recorded error.
 
 On iOS, dismissing the system biometric prompt during `bindForJourney` sends `Unsupported` instead
 of `Abort`: the native bind path does not reclassify the underlying JWT signing failure the way the
