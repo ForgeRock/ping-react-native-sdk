@@ -76,7 +76,10 @@ startup migration to complete before accessing binding storage.
 
 Following the native SDK, Android retains the current registration when the same
 user ID already exists, skips that legacy metadata record, and performs normal
-cleanup. A nonempty current App PIN credential is preserved. After a migration
+cleanup. A nonempty current App PIN credential is preserved. When that current
+registration uses another authentication type, no legacy App PIN credential is
+required. After requesting App PIN file cleanup, migration checks that the file is
+absent and rejects before legacy metadata cleanup if it remains. After a migration
 failure, binding, signing, and key-management operations continue with normal SDK
 behavior; they do not implicitly retry migration.
 
