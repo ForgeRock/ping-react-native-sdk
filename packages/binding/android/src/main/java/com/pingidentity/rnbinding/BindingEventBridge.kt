@@ -117,7 +117,6 @@ internal suspend fun bridgePinCollector(
 
   val requestId = UUID.randomUUID().toString()
   val deferred = CompletableDeferred<CharArray?>()
-  val storageInteractionOwner = BindingStorageCoordinator.beginPinCollection()
   pendingPinRequests[requestId] = deferred
 
   try {
@@ -134,7 +133,6 @@ internal suspend fun bridgePinCollector(
     return result ?: throw RuntimeException("PIN collection cancelled")
   } finally {
     pendingPinRequests.remove(requestId)
-    BindingStorageCoordinator.endPinCollection(storageInteractionOwner)
   }
 }
 

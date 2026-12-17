@@ -222,9 +222,6 @@ export type BindingConfig = {
    * When `pinCollector` is provided, the native default PIN dialog is bypassed.
    * When `userKeySelector` is provided, the native default key-picker is bypassed.
    * When omitted the native default UI is used on each platform.
-   * On Android, resolve or cancel the PIN request before calling key deletion or
-   * explicit migration. Such mutations reject while the PIN collector is pending
-   * so they cannot block the binding operation that is waiting for the PIN.
    */
   ui?: BindingUiConfig;
   /**

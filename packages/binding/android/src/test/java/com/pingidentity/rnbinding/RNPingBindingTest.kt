@@ -421,55 +421,6 @@ class RNPingBindingTest {
     assertTrue(promise.rejectedMessage!!.contains("no JWS"))
   }
 
-  /** Overlapping attempts must not share a native callback's mutable error state. */
-  @Test
-  fun signForJourney_serializesOverlappingAttempts() = runBlocking {
-    val firstStarted = CompletableDeferred<Unit>()
-    val releaseFirst = CompletableDeferred<Unit>()
-    var clientError = ""
-    var activeSigns = 0
-    var maxActiveSigns = 0
-    var signCalls = 0
-    val callback = mockk<DeviceSigningVerifierCallback>()
-    every { callback.clientError } answers { clientError }
-    every { callback.clientError = any() } answers { clientError = firstArg() }
-    coEvery { callback.sign(any()) } coAnswers {
-      activeSigns++
-      maxActiveSigns = maxOf(maxActiveSigns, activeSigns)
-      try {
-        when (++signCalls) {
-          1 -> {
-            firstStarted.complete(Unit)
-            releaseFirst.await()
-            // A server-side error can accompany a non-empty native JWS on the first attempt.
-            clientError = "NOT_REGISTERED"
-          }
-          else -> clientError = ""
-        }
-        Result.success("test-jws")
-      } finally {
-        activeSigns--
-      }
-    }
-    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
-    val first = TestPromise()
-    val second = TestPromise()
-
-    RNPingBindingCommon.signForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), first)
-    withTimeout(2_000) { firstStarted.await() }
-    RNPingBindingCommon.signForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), second)
-
-    assertFalse("second signing must await the first callback attempt", second.await(100))
-    releaseFirst.complete(Unit)
-    assertTrue(first.await())
-    assertTrue(second.await())
-    assertEquals(BindingErrorCodes.BINDING_SIGN_ERROR, first.rejectedCode)
-    assertNull(second.rejectedCode)
-    assertEquals("success", (second.resolvedValue as WritableMap).getString("type"))
-    assertEquals(2, signCalls)
-    assertEquals(1, maxActiveSigns)
-  }
-
   // MARK: - PIN collector bridge
 
   /**
@@ -1709,7 +1660,10 @@ class RNPingBindingTest {
     val replacement = TestPromise()
     RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), replacement)
     runBlocking { withTimeout(2_000) { cleanupStarted.await() } }
-    assertFalse("old migration must still own the execution mutex", replacement.await(100))
+    assertFalse(
+      "old migration must finish cleanup before replacement starts",
+      replacement.await(100),
+    )
     assertFalse(replacementStarted.isCompleted)
 
     cleanupRelease.complete(Unit)
@@ -1762,58 +1716,6 @@ class RNPingBindingTest {
   fun bindForJourney_waitsForDefaultStorageMigration() =
     verifyBindingWaitsForMigration(JavaOnlyMap())
 
-  /** A custom-handle binding must protect its storage against a later migration. */
-  @Test
-  fun bindForJourney_customStorageHandleProtectsStorageFromMigration() {
-    val initialMigration = TestPromise()
-    RNPingBindingCommon.migrationProvider = { _ ->
-      Migration { step("Initial migration check") { MigrationStepResult.ABORT } }
-    }
-    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), initialMigration)
-    assertTrue(initialMigration.await())
-
-    val bindingStarted = CompletableDeferred<Unit>()
-    val releaseBinding = CompletableDeferred<Unit>()
-    val migrationStarted = CompletableDeferred<Unit>()
-    val callback = mockk<DeviceBindingCallback>()
-    coEvery { callback.bind(any()) } coAnswers {
-      bindingStarted.complete(Unit)
-      releaseBinding.await()
-      Result.failure(IllegalStateException("Expected bridge test termination"))
-    }
-    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
-    val binding = TestPromise()
-    RNPingBindingCommon.bindForJourney(
-      "journey",
-      JavaOnlyMap(),
-      JavaOnlyMap.of("userKeyStorageId", "custom-storage"),
-      binding,
-    )
-    runBlocking { withTimeout(2_000) { bindingStarted.await() } }
-
-    RNPingBindingCommon.migrationProvider = { _ ->
-      Migration {
-        step("Overlapping migration") {
-          migrationStarted.complete(Unit)
-          MigrationStepResult.ABORT
-        }
-      }
-    }
-    val migration = TestPromise()
-    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), migration)
-    try {
-      assertFalse(
-        "migration must not enter storage while the custom-handle bind is active",
-        migrationStarted.isCompleted,
-      )
-    } finally {
-      releaseBinding.complete(Unit)
-    }
-    assertTrue(binding.await())
-    assertTrue(migration.await())
-    assertTrue("migration must run after binding releases storage", migrationStarted.isCompleted)
-  }
-
   /** Starts paused migration and checks that the configured bind waits for it. */
   private fun verifyBindingWaitsForMigration(config: JavaOnlyMap) {
     val migrationPaused = CompletableDeferred<Unit>()
@@ -1857,79 +1759,6 @@ class RNPingBindingTest {
     assertTrue(bind.await())
     assertEquals(BindingErrorCodes.BINDING_BIND_ERROR, bind.rejectedCode)
     assertEquals(1, bindInvocations)
-  }
-
-  /** Pending PIN collection cannot leave queued or new storage mutations blocked. */
-  @Test
-  fun pinCollection_rejectsConflictingMutationsAndInvalidatesCleanly() {
-    val initialMigration = TestPromise()
-    RNPingBindingCommon.migrationProvider = { _ ->
-      Migration { step("No legacy data") { MigrationStepResult.ABORT } }
-    }
-    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), initialMigration)
-    assertTrue(initialMigration.await())
-
-    val readyToQueue = CompletableDeferred<Unit>()
-    val allowPinCollection = CompletableDeferred<Unit>()
-    val pinEmitted = CompletableDeferred<Unit>()
-    val emitter = mockk<DeviceEventManagerModule.RCTDeviceEventEmitter>(relaxed = true)
-    every { emitter.emit("RNPingBinding_PinRequired", any()) } answers {
-      pinEmitted.complete(Unit)
-      Unit
-    }
-    val context = mockk<ReactApplicationContext>()
-    every {
-      context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-    } returns emitter
-    val contextReference = WeakReference(context)
-    val callback = mockk<DeviceBindingCallback>()
-    coEvery { callback.bind(any()) } coAnswers {
-      readyToQueue.complete(Unit)
-      allowPinCollection.await()
-      bridgePinCollector(
-        contextReference,
-        Prompt("Enter PIN", "Registration", "Enter a test PIN"),
-      )
-      Result.failure(IllegalStateException("Unexpected completion during invalidation test"))
-    }
-    CoreRuntime.journeyCallbackResolver = { listOf(callback) }
-    val binding = TestPromise()
-    RNPingBindingCommon.bindForJourney("journey", JavaOnlyMap(), JavaOnlyMap(), binding)
-    runBlocking { withTimeout(2_000) { readyToQueue.await() } }
-
-    val queuedDelete = TestPromise()
-    val queuedMigration = TestPromise()
-    RNPingBindingCommon.deleteAllKeys(queuedDelete)
-    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), queuedMigration)
-    assertFalse("deletion must be waiting on the binding", queuedDelete.await(100))
-    allowPinCollection.complete(Unit)
-    runBlocking { withTimeout(2_000) { pinEmitted.await() } }
-    assertTrue("queued deletion must reject without waiting for PIN resolution", queuedDelete.await())
-    assertTrue("queued migration must reject without waiting for PIN resolution", queuedMigration.await())
-    assertEquals(BindingErrorCodes.BINDING_KEY_DELETE_ERROR, queuedDelete.rejectedCode)
-    assertEquals(BindingErrorCodes.BINDING_MIGRATION_ERROR, queuedMigration.rejectedCode)
-    assertNull(readProperty(RNPingBindingCommon, "terminalMigrationFailure"))
-
-    val newDelete = TestPromise()
-    RNPingBindingCommon.deleteAllKeys(newDelete)
-    assertTrue("a new conflicting mutation must reject promptly", newDelete.await())
-    assertEquals(BindingErrorCodes.BINDING_KEY_DELETE_ERROR, newDelete.rejectedCode)
-
-    RNPingBindingCommon.invalidate()
-    assertTrue(pendingPinRequests.isEmpty())
-    assertTrue(pendingUserKeyRequests.isEmpty())
-    val deleteAfterInvalidation = TestPromise()
-    RNPingBindingCommon.deleteAllKeys(deleteAfterInvalidation)
-    assertTrue(
-      "invalidation must clear interaction coordination",
-      deleteAfterInvalidation.await(),
-    )
-    assertNull(deleteAfterInvalidation.rejectedCode)
-
-    val retryMigration = TestPromise()
-    RNPingBindingCommon.migrateLegacyKeys(JavaOnlyMap(), JavaOnlyMap(), retryMigration)
-    assertTrue("a later migration must not inherit the input conflict", retryMigration.await())
-    assertEquals("not-needed", (retryMigration.resolvedValue as WritableMap).getString("type"))
   }
 
   /** A late old-lifecycle cleanup error must not replace the new lifecycle's failure state. */
