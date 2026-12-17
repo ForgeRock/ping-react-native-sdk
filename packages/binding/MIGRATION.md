@@ -74,11 +74,11 @@ fresh registration; do not use bind to finish migration.
 operation. On Android, binding, signing, and key-management calls wait for
 startup migration to complete before accessing binding storage.
 
-After an Android migration failure, new binding stays blocked until an explicit
-retry succeeds. Existing current registrations can still be read, signed with,
-and deleted; these operations do not implicitly retry migration. Android also
-rejects a conflicting current registration or App PIN credential for the same
-user instead of overwriting it or cleaning up the conflicting legacy data.
+Following the native SDK, Android retains the current registration when the same
+user ID already exists, skips that legacy metadata record, and performs normal
+cleanup. A nonempty current App PIN credential is preserved. After a migration
+failure, binding, signing, and key-management operations continue with normal SDK
+behavior; they do not implicitly retry migration.
 
 ## Validate and roll out
 

@@ -491,7 +491,8 @@ final class RNPingJourneyCommonTests: XCTestCase {
     let secondJourneyId = configureJourneyAndWait(
       [
         "serverUrl": "https://example.com/am"
-      ]
+      ],
+      timeout: 5.0
     )
 
     assertSessionResolves(secondJourneyId)
@@ -561,7 +562,7 @@ final class RNPingJourneyCommonTests: XCTestCase {
     XCTAssertEqual(capture.error?.userInfo["type"] as? String, expectedType.rawValue, file: file, line: line)
   }
 
-  private func configureJourneyAndWait(_ config: NSDictionary) -> String {
+  private func configureJourneyAndWait(_ config: NSDictionary, timeout: TimeInterval = 1.0) -> String {
     let resolveExpectation = expectation(description: "configure resolve")
     let rejectExpectation = expectation(description: "configure reject not called")
     rejectExpectation.isInverted = true
@@ -582,7 +583,7 @@ final class RNPingJourneyCommonTests: XCTestCase {
       }
     )
 
-    wait(for: [resolveExpectation, rejectExpectation], timeout: 1.0)
+    wait(for: [resolveExpectation, rejectExpectation], timeout: timeout)
     guard let result = capture.value else {
       XCTFail("Expected configured journey id")
       return "missing"

@@ -141,6 +141,24 @@ extension RNPingBindingCommon {
     )
   }
 
+  /// Builds the native user-key storage configuration from registered values.
+  ///
+  /// - Parameter storage: Resolved account and encryption settings.
+  /// - Returns: A native configuration backed by the same Keychain account used by bind and sign.
+  static func userKeyStorageConfig(
+    _ storage: ResolvedUserKeyStorageValues
+  ) -> UserKeyStorageConfig {
+    let encryptor: any Encryptor
+    if storage.encryptorEnabled {
+      encryptor = SecuredKeyEncryptor() ?? NoEncryptor()
+    } else {
+      encryptor = NoEncryptor()
+    }
+    return UserKeyStorageConfig(
+      storage: KeychainStorage(account: storage.account, encryptor: encryptor)
+    )
+  }
+
   /// Applies parsed options to `nativeConfig` inside a `bind {}` or `sign {}` closure.
   ///
   /// - Parameters:
@@ -157,15 +175,7 @@ extension RNPingBindingCommon {
     resolvedUserKeyStorage: ResolvedUserKeyStorageValues?
   ) {
     if let storage = resolvedUserKeyStorage {
-      let encryptor: any Encryptor
-      if storage.encryptorEnabled {
-        encryptor = SecuredKeyEncryptor() ?? NoEncryptor()
-      } else {
-        encryptor = NoEncryptor()
-      }
-      nativeConfig.userKeyStorage = UserKeyStorageConfig(
-        storage: KeychainStorage(account: storage.account, encryptor: encryptor)
-      )
+      nativeConfig.userKeyStorage = userKeyStorageConfig(storage)
     }
     if let appPin { applyAppPinConfig(nativeConfig: nativeConfig, appPin: appPin) }
     if let biometric { applyBiometricConfig(nativeConfig: nativeConfig, biometric: biometric) }

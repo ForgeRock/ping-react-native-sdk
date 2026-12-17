@@ -23,11 +23,25 @@ import com.pingidentity.migration.MigrationStepResult
 internal object LegacyBindingMigration {
   private const val APP_PIN_STEP_DESCRIPTION =
     "Migrate App PIN keystore file to new encrypted keystore file"
+  internal const val PRESERVED_USER_IDS_STATE = "rnBinding.preservedUserIds"
+  private const val APP_PIN_KEYS_STATE = "rnBinding.appPinKeys"
+
+  /**
+   * Selects records not already represented in current storage, matching native saveAll.
+   *
+   * @param legacyKeys Legacy records read by the native migration step.
+   * @param currentUserIds User IDs already present in current storage.
+   * @return Legacy records whose user IDs are absent from current storage.
+   */
+  internal fun keysToMigrate(
+    legacyKeys: List<UserKey>,
+    currentUserIds: Set<String>,
+  ): List<UserKey> = legacyKeys.filter { it.userId !in currentUserIds }
 
 
   /**
    * Transfers App PIN data without replacing a different existing credential.
-   * File failures are raised before the native metadata step can delete the legacy repository.
+   * Read and save failures are raised before the native metadata step deletes the legacy repository.
    * A matching existing credential supports retry after an earlier interrupted attempt.
    *
    * @return CONTINUE only after every App PIN user's credential is available in current storage.
@@ -36,10 +50,13 @@ internal object LegacyBindingMigration {
   internal val appPinMigrationStep = MigrationStep(
     description = APP_PIN_STEP_DESCRIPTION,
   ) {
-    val keys: List<UserKey> = getValue("keys") ?: emptyList()
-    val appPinKeys = keys.filter {
+    // App PIN cleanup covers even raw legacy records skipped by current-user filtering.
+    // The standalone step also accepts its native-compatible "keys" input.
+    val appPinKeys = (getValue<List<UserKey>>(APP_PIN_KEYS_STATE)
+      ?: getValue("keys") ?: emptyList()).filter {
       it.authType == DeviceBindingAuthenticationType.APPLICATION_PIN
     }
+    val preservedUserIds: Set<String> = getValue(PRESERVED_USER_IDS_STATE) ?: emptySet()
     appPinKeys.forEach { key ->
       val keyAlias = CryptoKey(key.userId).keyAlias
       val legacyStore = LegacyEncryptedFileKeyStore(keyAlias)
@@ -48,22 +65,27 @@ internal object LegacyBindingMigration {
       }.storage()
       val destinationBytes = destination.get()
 
+      if (key.userId in preservedUserIds && destinationBytes?.isNotEmpty() == true) {
+        legacyStore.delete(context)
+        return@forEach
+      }
+
       if (destinationBytes?.isNotEmpty() == true && legacyStore.exist(context)) {
         val legacyBytes = legacyStore.getInputStream(context).use { it.readBytes() }
         check(destinationBytes.contentEquals(legacyBytes)) {
-          "App PIN credential migration would replace a different current credential for user ${key.userId}."
+          "App PIN credential migration would replace a different current credential."
         }
       } else if (legacyStore.exist(context)) {
         val bytes = legacyStore.getInputStream(context).use { it.readBytes() }
-        check(bytes.isNotEmpty()) { "App PIN credential is empty for user ${key.userId}." }
+        check(bytes.isNotEmpty()) { "App PIN credential is empty." }
         destination.save(bytes)
         val savedBytes = destination.get()
         check(savedBytes.contentEquals(bytes)) {
-          "App PIN credential migration failed for user ${key.userId}."
+          "App PIN credential migration failed."
         }
       } else {
         check(destinationBytes?.isNotEmpty() == true) {
-          "App PIN credential is missing for user ${key.userId}."
+          "App PIN credential is missing."
         }
       }
       legacyStore.delete(context)
@@ -71,22 +93,24 @@ internal object LegacyBindingMigration {
     MigrationStepResult.CONTINUE
   }
 
-  /** Reads legacy keys and rejects a conflicting current registration before any file writes. */
-  private val inspectLegacyKeysStep = MigrationStep(step1.description) {
-    val result = step1.execute(this)
-    if (result == MigrationStepResult.CONTINUE) {
-      val legacyKeys: List<UserKey> = getValue("keys") ?: emptyList()
-      val currentKeys = UserKeysStorage().findAll()
-      legacyKeys.forEach { legacyKey ->
-        val currentKey = currentKeys.firstOrNull { it.userId == legacyKey.userId }
-        check(currentKey == null || currentKey == legacyKey) {
-          "Legacy binding conflicts with current registration for user ${legacyKey.userId}; data was left unchanged."
-        }
+  /**
+   * Records current user IDs and selects only absent users for native saveAll.
+   *
+   * @param legacyReadStep Native legacy reader, injectable for deterministic tests.
+   * @return A migration step preserving raw legacy records for App PIN handling.
+   */
+  private fun filterExistingRegistrationsStep(legacyReadStep: MigrationStep) =
+    MigrationStep(legacyReadStep.description) {
+      val result = legacyReadStep.execute(this)
+      if (result == MigrationStepResult.CONTINUE) {
+        val legacyKeys: List<UserKey> = getValue("keys") ?: emptyList()
+        val currentUserIds = UserKeysStorage().findAll().map { it.userId }.toSet()
+        state[PRESERVED_USER_IDS_STATE] = currentUserIds
+        state[APP_PIN_KEYS_STATE] = legacyKeys
+        state["keys"] = keysToMigrate(legacyKeys, currentUserIds)
       }
-
+      result
     }
-    result
-  }
 
   /** Reports only exact legacy records inserted by this migration's metadata step. */
   private fun metadataMigrationStep(onMetadataMigrated: () -> Unit): MigrationStep =
@@ -109,11 +133,15 @@ internal object LegacyBindingMigration {
    * Creates a migration with App PIN protection and per-attempt metadata-write tracking.
    *
    * @param onMetadataMigrated Callback invoked when an expected legacy record is inserted.
+   * @param legacyReadStep Native legacy reader, injectable for deterministic tests.
    * @return Configured native migration.
    */
-  fun migration(onMetadataMigrated: () -> Unit = {}): Migration = Migration {
+  fun migration(
+    onMetadataMigrated: () -> Unit = {},
+    legacyReadStep: MigrationStep = step1,
+  ): Migration = Migration {
     logger = BindingMigration.logger
-    step(inspectLegacyKeysStep)
+    step(filterExistingRegistrationsStep(legacyReadStep))
     step(appPinMigrationStep)
     step(metadataMigrationStep(onMetadataMigrated))
   }

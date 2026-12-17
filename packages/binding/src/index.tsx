@@ -310,7 +310,7 @@ export async function migrateLegacyKeys(
     userKeyStorageId: options.userKeyStorage?.id,
   };
 
-  logger.info('Binding migrateLegacyKeys requested');
+  logger.debug('Binding migrateLegacyKeys requested');
 
   let subscription: EmitterSubscription | null = null;
   if (options.onProgress) {
@@ -333,7 +333,7 @@ export async function migrateLegacyKeys(
       }),
       toNativeConfigOptions(resolvedConfig),
     );
-    logger.debug('Binding migrateLegacyKeys success');
+    logger.info('Binding migrateLegacyKeys succeeded');
     return fromNativeMigrationResult(result);
   } catch (error) {
     logger.error('Binding migrateLegacyKeys failed');

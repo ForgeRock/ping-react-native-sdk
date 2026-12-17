@@ -737,30 +737,79 @@ final class RNPingBindingCommonTests: XCTestCase {
     }
   }
 
-  func testMapMigrationErrorNormalizesNoLegacyDataFound() {
-    let outcome = RNPingBindingCommon.mapMigrationError(.noLegacyDataFound)
+  func testMapMigrationErrorNormalizesConfirmedNoLegacyDataFound() {
+    let outcome = RNPingBindingCommon.mapMigrationError(
+      .noLegacyDataFound,
+      legacyDataExists: { false }
+    )
     guard case .notNeeded = outcome else {
-      return XCTFail("noLegacyDataFound must normalize to not-needed")
+      return XCTFail("Confirmed absent legacy data must normalize to not-needed")
     }
   }
 
-  func testMapMigrationErrorNormalizesAlreadyMigrated() {
-    let outcome = RNPingBindingCommon.mapMigrationError(.alreadyMigrated)
+  func testMapMigrationErrorRejectsWhenNoLegacyErrorLeavesMetadata() {
+    let outcome = RNPingBindingCommon.mapMigrationError(
+      .noLegacyDataFound,
+      legacyDataExists: { true }
+    )
+    guard case .failure(let code, _) = outcome else {
+      return XCTFail("Remaining metadata after a no-data error must reject")
+    }
+    XCTAssertEqual(code, .migrationError)
+  }
+
+  func testMapMigrationErrorRejectsNoLegacyVerificationFailure() {
+    let outcome = RNPingBindingCommon.mapMigrationError(
+      .noLegacyDataFound,
+      legacyDataExists: { throw NSError(domain: "KeychainTest", code: 1) }
+    )
+    guard case .failure(let code, _) = outcome else {
+      return XCTFail("A metadata verification failure must not resolve as not-needed")
+    }
+    XCTAssertEqual(code, .migrationError)
+  }
+
+  func testMapMigrationErrorNormalizesAlreadyMigratedDefensively() {
+    let outcome = RNPingBindingCommon.mapMigrationError(
+      .alreadyMigrated,
+      legacyDataExists: {
+        XCTFail("alreadyMigrated does not require another metadata read")
+        return true
+      }
+    )
     guard case .notNeeded = outcome else {
       return XCTFail("alreadyMigrated must normalize to not-needed")
     }
   }
 
-  func testMapMigrationErrorMapsFailuresToMigrationErrorCode() {
+  func testMapMigrationErrorUsesNeutralReadAndWriteFailureWording() {
+    let underlying = NSError(domain: "test", code: 1)
+    for error in [
+      MigrationError.failedToReadLegacyKeys(underlying),
+      .failedToSaveKeys(underlying),
+    ] {
+      guard case .failure(let code, let message) = RNPingBindingCommon.mapMigrationError(
+        error,
+        legacyDataExists: { false }
+      ) else {
+        return XCTFail("\(error) must map to a failure")
+      }
+      XCTAssertEqual(code, .migrationError)
+      XCTAssertTrue(message.hasPrefix("Device binding migration failed:"))
+    }
+  }
+
+  func testMapMigrationErrorMapsOtherFailuresToMigrationErrorCode() {
     let underlying = NSError(domain: "test", code: 1)
     let cases: [MigrationError] = [
-      .failedToReadLegacyKeys(underlying),
-      .failedToSaveKeys(underlying),
       .failedToDeleteLegacyData(underlying),
       .invalidLegacyData("corrupt JSON"),
     ]
     for error in cases {
-      guard case .failure(let code, let message) = RNPingBindingCommon.mapMigrationError(error) else {
+      guard case .failure(let code, let message) = RNPingBindingCommon.mapMigrationError(
+        error,
+        legacyDataExists: { false }
+      ) else {
         return XCTFail("\(error) must map to a failure")
       }
       XCTAssertEqual(code, .migrationError)

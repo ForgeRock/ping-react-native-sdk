@@ -415,10 +415,10 @@ public class RNPingBindingCommon: NSObject {
     }
 
     Task {
+      let accessGroup = parsed.accessGroup.isEmpty ? nil : parsed.accessGroup
+      let cleanup = parsed.cleanupLegacyData ?? true
       do {
         let logger = await resolveLoggerFromCore(loggerId)
-        let accessGroup = parsed.accessGroup.isEmpty ? nil : parsed.accessGroup
-        let cleanup = parsed.cleanupLegacyData ?? true
         let destinationStorage = (try await resolveMigrationStorageConfig(userKeyStorageId))?.storage
           ?? UserKeyStorageConfig().storage
 
@@ -441,7 +441,9 @@ public class RNPingBindingCommon: NSObject {
         }
         handlers.resolve(["type": didMigrate ? "migrated" : "not-needed"])
       } catch let error as MigrationError {
-        switch mapMigrationError(error) {
+        switch mapMigrationError(error, legacyDataExists: {
+          try legacyMigrationDataExists(accessGroup: accessGroup)
+        }) {
         case .notNeeded:
           handlers.resolve(["type": "not-needed"])
         case .failure(let code, let message):
@@ -542,7 +544,7 @@ public class RNPingBindingCommon: NSObject {
 
   /// Bridge outcome for a native `MigrationError`.
   enum MigrationErrorOutcome {
-    /// Steady state — no legacy data existed or migration already ran.
+    /// No migration is needed for this invocation.
     case notNeeded
     /// Migration failed; carries the rejection code and message.
     case failure(code: BindingErrorCode, message: String)
@@ -550,18 +552,35 @@ public class RNPingBindingCommon: NSObject {
 
   /// Maps a native `MigrationError` to a bridge outcome.
   ///
-  /// `noLegacyDataFound` and `alreadyMigrated` are steady states and normalize
-  /// to `not-needed`; everything else rejects with `BINDING_MIGRATION_ERROR`.
+  /// - Parameters:
+  ///   - error: Native migration error.
+  ///   - legacyDataExists: Throwing metadata probe used to verify native `noLegacyDataFound`.
+  /// - Returns: Confirmed absence, a prior-attempt outcome, or a migration failure.
+  ///
+  /// Native `migrate()` currently returns early when its attempted flag is set.
+  /// `alreadyMigrated` is mapped defensively in case another SDK version throws it.
   static func mapMigrationError(
-    _ error: MigrationError
+    _ error: MigrationError,
+    legacyDataExists: () throws -> Bool
   ) -> MigrationErrorOutcome {
     switch error {
-    case .noLegacyDataFound, .alreadyMigrated:
+    case .noLegacyDataFound:
+      do {
+        if try legacyDataExists() {
+          return .failure(
+            code: .migrationError,
+            message: "Native migration reported no legacy data, but legacy metadata remains."
+          )
+        }
+        return .notNeeded
+      } catch {
+        return .failure(code: .migrationError, message: error.localizedDescription)
+      }
+    case .alreadyMigrated:
       return .notNeeded
-    case .failedToReadLegacyKeys(let underlying):
-      return .failure(code: .migrationError, message: "Failed to read legacy user keys: \(underlying.localizedDescription)")
-    case .failedToSaveKeys(let underlying):
-      return .failure(code: .migrationError, message: "Failed to save migrated keys: \(underlying.localizedDescription)")
+    case .failedToReadLegacyKeys(let underlying), .failedToSaveKeys(let underlying):
+      // The native SDK wraps some destination write failures as failedToReadLegacyKeys.
+      return .failure(code: .migrationError, message: "Device binding migration failed: \(underlying.localizedDescription)")
     case .failedToDeleteLegacyData(let underlying):
       return .failure(code: .migrationError, message: "Failed to delete legacy keychain data: \(underlying.localizedDescription)")
     case .invalidLegacyData(let detail):
@@ -579,15 +598,7 @@ public class RNPingBindingCommon: NSObject {
         "No registered user-key storage configuration exists for this handle."
       )
     }
-    let encryptor: any Encryptor
-    if storage.encryptorEnabled {
-      encryptor = SecuredKeyEncryptor() ?? NoEncryptor()
-    } else {
-      encryptor = NoEncryptor()
-    }
-    return UserKeyStorageConfig(
-      storage: KeychainStorage(account: storage.account, encryptor: encryptor)
-    )
+    return userKeyStorageConfig(storage)
   }
 
 #if DEBUG

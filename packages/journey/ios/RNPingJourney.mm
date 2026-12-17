@@ -230,7 +230,6 @@ RCT_EXPORT_MODULE()
 }
 
 // Bridges `startBackchannel(journeyId, backchannelUri, options)`.
-// Bridges `start(journeyId, journeyName, options)`.
 - (void)startBackchannel:(NSString *)journeyId
           backchannelUri:(NSString *)backchannelUri
                  options:(NSDictionary *)options

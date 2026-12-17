@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -68,8 +69,15 @@ object RNPingBindingCommon {
   private var migrationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private val migrationLock = ReentrantLock()
-  private val migrationExecutionMutex = Mutex()
+
+  // Serializes bridge-owned writes to default storage. Arbitrary native SDK callers
+  // need their own coordination; this is not a global native-storage transaction.
+  private val defaultStorageMutex = Mutex()
   private val migrationObservers = CopyOnWriteArraySet<String>()
+
+  // A native signing callback retains mutable clientError across attempts.
+  private val signingLockGuard = ReentrantLock()
+  private val signingLocks = WeakHashMap<DeviceSigningVerifierCallback, Mutex>()
   private var migrationTask: Deferred<MigrationOutcome>? = null
   private var terminalMigrationFailure: Throwable? = null
 
@@ -138,6 +146,7 @@ object RNPingBindingCommon {
     migrationLock.withLock {
       scope.cancel()
       migrationScope.cancel()
+      invalidatePendingBindingRequests()
       scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
       migrationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
       reactContext?.clear()
@@ -205,7 +214,7 @@ object RNPingBindingCommon {
       return
     }
     scope.launchBridge(promise, BindingErrorCodes.BINDING_BIND_ERROR) {
-      awaitLegacyMigration(requireApplicationContext())
+      awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val index = parseCallbackIndex(options)
       val callback = resolveDeviceBindingCallback(journeyId, index)
       if (callback == null) {
@@ -216,15 +225,18 @@ object RNPingBindingCommon {
       }
       val jsDeviceName = parseStringOption(options, "deviceName")
       val jsSigningAlgorithm = parseStringOption(options, "signingAlgorithm")
-      callback.bind {
-        logger = resolvedLogger ?: Logger.NONE
-        jsDeviceName?.let { deviceName = it }
-        jsSigningAlgorithm?.let { signingAlgorithm = it }
-        applyCommonBindingConfig(this, options, callConfig.userKeyStorageId)
-        if (callConfig.hasPinCollector) {
-          appPinConfig { pinCollector { prompt -> bridgePinCollector(reactContext, prompt) } }
+      val result = withDefaultStorageWriteLock(callConfig.userKeyStorageId == null) {
+        callback.bind {
+          logger = resolvedLogger ?: Logger.NONE
+          jsDeviceName?.let { deviceName = it }
+          jsSigningAlgorithm?.let { signingAlgorithm = it }
+          applyCommonBindingConfig(this, options, callConfig.userKeyStorageId)
+          if (callConfig.hasPinCollector) {
+            appPinConfig { pinCollector { prompt -> bridgePinCollector(reactContext, prompt) } }
+          }
         }
-      }.fold(
+      }
+      result.fold(
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_BIND_ERROR),
@@ -266,37 +278,39 @@ object RNPingBindingCommon {
       }
       val jsSigningAlgorithm = parseStringOption(options, "signingAlgorithm")
       val jsClaims = parseClaims(options)
-      // The native callback retains clientError after a failed attempt.
-      callback.clientError = ""
-      callback.sign {
-        logger = resolvedLogger ?: Logger.NONE
-        jsSigningAlgorithm?.let { signingAlgorithm = it }
-        if (jsClaims.isNotEmpty()) { claims { putAll(jsClaims) } }
-        applyCommonBindingConfig(this, options, callConfig.userKeyStorageId)
-        if (callConfig.hasPinCollector) {
-          appPinConfig { pinCollector { prompt -> bridgePinCollector(reactContext, prompt) } }
-        }
-        if (callConfig.hasUserKeySelector) {
-          userKeySelector { keys -> bridgeUserKeySelector(reactContext, keys) }
-        }
-      }.fold(
-        onSuccess = { jws ->
-          if (jws.isBlank()) {
-            rejectWithError(
-              promise,
-              BindingErrorCodes.BINDING_SIGN_ERROR,
-              "Native signing returned no JWS.",
-              throwable = null,
-            )
-          } else if (!rejectSignClientError(promise, callback.clientError)) {
-            promise.resolve(createJourneyResultPayload("success"))
+      // Serialize error reset, signing, and result handling for this native callback.
+      signingMutexFor(callback).withLock {
+        callback.clientError = ""
+        callback.sign {
+          logger = resolvedLogger ?: Logger.NONE
+          jsSigningAlgorithm?.let { signingAlgorithm = it }
+          if (jsClaims.isNotEmpty()) { claims { putAll(jsClaims) } }
+          applyCommonBindingConfig(this, options, callConfig.userKeyStorageId)
+          if (callConfig.hasPinCollector) {
+            appPinConfig { pinCollector { prompt -> bridgePinCollector(reactContext, prompt) } }
           }
-        },
-        onFailure = { error ->
-          rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_SIGN_ERROR),
-            error.localizedMessage ?: "Journey device signing callback execution failed.", throwable = error)
-        }
-      )
+          if (callConfig.hasUserKeySelector) {
+            userKeySelector { keys -> bridgeUserKeySelector(reactContext, keys) }
+          }
+        }.fold(
+          onSuccess = { jws ->
+            if (jws.isBlank()) {
+              rejectWithError(
+                promise,
+                BindingErrorCodes.BINDING_SIGN_ERROR,
+                "Native signing returned no JWS.",
+                throwable = null,
+              )
+            } else if (!rejectSignClientError(promise, callback.clientError)) {
+              promise.resolve(createJourneyResultPayload("success"))
+            }
+          },
+          onFailure = { error ->
+            rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_SIGN_ERROR),
+              error.localizedMessage ?: "Journey device signing callback execution failed.", throwable = error)
+          }
+        )
+      }
     }
   }
 
@@ -328,14 +342,18 @@ object RNPingBindingCommon {
     scope.launchBridge(promise, BindingErrorCodes.BINDING_KEY_DELETE_ERROR) {
       awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val storage = userKeysStorage
-      val key = storage.findAll().firstOrNull { it.id == keyId && it.userId == userId }
-      if (key == null) {
+      val deleted = withDefaultStorageWriteLock {
+        storage.findAll().firstOrNull { it.id == keyId && it.userId == userId }?.let { key ->
+          deleteKeyMaterial(key)
+          storage.delete(key)
+          true
+        } ?: false
+      }
+      if (!deleted) {
         rejectWithError(promise, BindingErrorCodes.BINDING_KEY_DELETE_ERROR,
           "No binding key found.", ErrorType.STATE_ERROR)
         return@launchBridge
       }
-      deleteKeyMaterial(key)
-      storage.delete(key)
       promise.resolve(null)
     }
   }
@@ -346,12 +364,15 @@ object RNPingBindingCommon {
     scope.launchBridge(promise, BindingErrorCodes.BINDING_KEY_DELETE_ERROR) {
       awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val storage = userKeysStorage
-      val errors = mutableListOf<String>()
-      storage.findAll().forEach { key ->
-        runCatching {
-          deleteKeyMaterial(key)
-          storage.delete(key)
-        }.onFailure { errors.add(it.localizedMessage ?: "Failed to delete key.") }
+      val errors = withDefaultStorageWriteLock {
+        buildList {
+          storage.findAll().forEach { key ->
+            runCatching {
+              deleteKeyMaterial(key)
+              storage.delete(key)
+            }.onFailure { add(it.localizedMessage ?: "Failed to delete key.") }
+          }
+        }
       }
       if (errors.isEmpty()) {
         promise.resolve(null)
@@ -370,8 +391,8 @@ object RNPingBindingCommon {
    * Android migrates automatically at app startup through [RNPingBindingMigrationProvider].
    * Explicit calls share any in-flight attempt. After it completes, a new explicit call
    * starts a new idempotent attempt so it observes the current legacy storage.
-   * Failed attempts are retired. Explicit calls can retry; strict binding remains gated
-   * until an attempt succeeds. Ordinary existing-key operations do not retry silently.
+   * Failed attempts are retired. Explicit calls can retry. Binding and existing-key operations
+   * continue with normal SDK behavior after failure rather than silently retrying migration.
    *
    * Resolves `{ type: "migrated", message? }` only when this attempt inserts expected
    * legacy metadata, or `{ type: "not-needed" }` when no such insertion occurs.
@@ -437,15 +458,16 @@ object RNPingBindingCommon {
    *
    * Concurrent callers share one native attempt. Explicit calls request a new attempt
    * after the previous one completes; ordinary operations reuse that result.
-   * A retained failure blocks new binding without repeating migration. Existing-key
-   * read, sign, and delete operations instead use the storage left by that attempt.
+   * A retained failure is not restarted implicitly. Existing-key operations and new
+   * binding continue with normal SDK behavior after the retained migration failure.
    *
    * @param appContext Android application context.
    * @param callId Explicit caller's progress correlation ID, or null for other callers.
    * @param startNewAfterCompletion Whether this caller requests a fresh native attempt.
    * @param allowFailedMigration Whether an existing-key operation may proceed after failure.
    * @return The metadata insertion result and optional native success message.
-   * @throws Throwable A shared attempt's failure, also propagated to subsequent binding gates.
+   * @throws CancellationException If the caller or shared task is cancelled.
+   * @throws Throwable A shared attempt's failure unless failed-migration operation continuation was allowed.
    */
   private suspend fun awaitLegacyMigration(
     appContext: Context,
@@ -505,31 +527,29 @@ object RNPingBindingCommon {
 
   /** Runs one native attempt at a time and reports its exact metadata insertions. */
   private suspend fun runLegacyMigration(appContext: Context): MigrationOutcome =
-    migrationExecutionMutex.withLock {
+    defaultStorageMutex.withLock {
       var migrated = false
       var message: String? = null
       var finished = false
       try {
         migrationProvider { migrated = true }.migrate(appContext).collect { progress ->
           when (progress) {
-            is MigrationProgress.Started -> emitMigrationProgress(
-              appContext, "started", null, null, null)
+            is MigrationProgress.Started -> emitMigrationProgress("started", null, null, null)
 
             is MigrationProgress.InProgress -> emitMigrationProgress(
-              appContext, "in-progress", progress.message,
-              progress.currentStep, progress.totalSteps)
+              "in-progress", progress.message, progress.currentStep, progress.totalSteps)
 
             is MigrationProgress.StepCompleted -> emitMigrationProgress(
-              appContext, "step-completed", progress.step.description, null, null)
+              "step-completed", progress.step.description, null, null)
 
             is MigrationProgress.Success -> {
               message = progress.message
-              emitMigrationProgress(appContext, "success", progress.message, null, null)
+              emitMigrationProgress("success", progress.message, null, null)
               finished = true
             }
 
             is MigrationProgress.Error -> {
-              emitMigrationProgress(appContext, "error", progress.error.localizedMessage, null, null)
+              emitMigrationProgress("error", progress.error.localizedMessage, null, null)
               throw progress.error
             }
           }
@@ -541,21 +561,44 @@ object RNPingBindingCommon {
         // Invalidation already clears retained failure state for the replacement lifecycle.
         throw exception
       } catch (exception: Throwable) {
-        migrationLock.withLock { terminalMigrationFailure = exception }
+        migrationLock.withLock {
+          coroutineContext.ensureActive()
+          terminalMigrationFailure = exception
+        }
         throw exception
       }
     }
 
+  /** Returns the lock for one callback's native [DeviceSigningVerifierCallback.clientError]. */
+  private fun signingMutexFor(callback: DeviceSigningVerifierCallback): Mutex =
+    signingLockGuard.withLock { signingLocks.getOrPut(callback) { Mutex() } }
+
+  /**
+   * Serializes bridge-owned writes to the shared native default user-key storage.
+   *
+   * @param usesDefaultStorage Whether this operation uses default rather than custom storage.
+   * @param block The native read-transform-write operation to perform.
+   * @return The operation's result.
+   * @throws The original operation exception, propagated unchanged to the bridge caller.
+   */
+  private suspend fun <T> withDefaultStorageWriteLock(
+    usesDefaultStorage: Boolean = true,
+    block: suspend () -> T,
+  ): T = if (usesDefaultStorage) {
+    defaultStorageMutex.withLock { block() }
+  } else {
+    block()
+  }
+
   /** Emits progress to each explicit caller waiting on the shared native attempt. */
   private fun emitMigrationProgress(
-    appContext: Context,
     status: String,
     message: String?,
     currentStep: Int?,
     totalSteps: Int?,
   ) {
     val emitter = migrationEventEmitter ?: { callId, emittedStatus, emittedMessage, step, total ->
-      defaultEmitMigrationProgress(appContext, callId, emittedStatus, emittedMessage, step, total)
+      defaultEmitMigrationProgress(callId, emittedStatus, emittedMessage, step, total)
     }
     migrationObservers.forEach { callId ->
       emitter(callId, status, message, currentStep, totalSteps)
@@ -568,16 +611,14 @@ object RNPingBindingCommon {
       ?: reactContext?.get()?.applicationContext
       ?: throw IllegalStateException("No application context is available for legacy binding migration.")
 
-  /** Resolves the React context through rn-core [ContextProvider]; null when unavailable. */
+  /** Emits one native progress payload through the current React context, if still available. */
   private fun defaultEmitMigrationProgress(
-    appContext: Context?,
     callId: String,
     status: String,
     message: String?,
     currentStep: Int?,
     totalSteps: Int?,
   ) {
-    if (appContext == null) return
     val reactContextInstance = reactContext?.get() ?: return
     val emitter = reactContextInstance
       .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
