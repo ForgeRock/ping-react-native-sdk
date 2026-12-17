@@ -26,6 +26,7 @@ import com.pingidentity.fido.journey.FidoRegistrationCallback
 import com.pingidentity.logger.Logger
 import com.pingidentity.rncore.CoreRuntime
 import com.pingidentity.rncore.error.ErrorType
+import com.pingidentity.rncore.error.ClientErrorExtras
 import com.pingidentity.rncore.error.GenericError
 import com.pingidentity.rncore.error.mapThrowableToGenericError
 import com.pingidentity.rncore.error.reject
@@ -39,6 +40,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+private const val CLIENT_ERROR_MISSING_WARNING =
+  "FIDO DaVinci ceremony failed but the collector recorded no client error code"
 
 /**
  * Shared implementation for FIDO operations on Android.
@@ -486,8 +490,8 @@ object RNPingFidoCommon {
           // The collector's errorCode is a WebAuthn DOMException name (set by
           // handleError inside register()'s own onFailure); forwarded as the
           // clientError extra so apps can propagate it via next({collectors: []}).
-          val extras = FidoClientErrorMapper.extras(collector.errorCode) {
-            collector.logger.w(it, null)
+          val extras = ClientErrorExtras.extras(collector.errorCode) {
+            collector.logger.w(CLIENT_ERROR_MISSING_WARNING, null)
           }
           rejectWithError(
             promise = promise,
@@ -561,8 +565,8 @@ object RNPingFidoCommon {
           // The collector's errorCode is a WebAuthn DOMException name (set by
           // handleError inside authenticate()'s own onFailure); forwarded as the
           // clientError extra so apps can propagate it via next({collectors: []}).
-          val extras = FidoClientErrorMapper.extras(collector.errorCode) {
-            collector.logger.w(it, null)
+          val extras = ClientErrorExtras.extras(collector.errorCode) {
+            collector.logger.w(CLIENT_ERROR_MISSING_WARNING, null)
           }
           if (isRecoverableFidoAuthenticationFailure(error)) {
             rejectWithError(

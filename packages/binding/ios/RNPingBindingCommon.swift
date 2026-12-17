@@ -153,6 +153,8 @@ public class RNPingBindingCommon: NSObject {
       let parsedJwt = parseJwtOptions(options)
       let resolvedUserKeyStorage = await resolveUserKeyStorageFromCore(userKeyStorageId)
 
+      // TODO-PARITY SDKS-5815: Native success retains the previous clientError;
+      // no public reset is available. Do not retry the same callback after a failure.
       let result = await callback.bind { @Sendable config in
         setLoggerIfSupported(config as AnyObject, logger: resolvedLogger)
         if let name = jsDeviceName { config.deviceName = name }
@@ -174,11 +176,10 @@ public class RNPingBindingCommon: NSObject {
       case .success:
         handlers.resolve(createJourneyResultPayload(type: "success"))
       case .failure(let error):
-        let code = resolveBindingErrorCode(error, defaultCode: .bindError)
-        handlers.reject(
-          GenericError(type: .bindingError, error: code.rawValue, message: error.localizedDescription),
-          underlying: error as NSError
-        )
+        let rejection = makeRejection(for: error, defaultCode: .bindError) {
+          resolvedLogger?.w($0, error: nil)
+        }
+        handlers.reject(rejection.error, underlying: rejection.underlying)
       }
     }
   }
@@ -244,6 +245,8 @@ public class RNPingBindingCommon: NSObject {
       let parsedJwt = parseJwtOptions(options)
       let resolvedUserKeyStorage = await resolveUserKeyStorageFromCore(userKeyStorageId)
 
+      // TODO-PARITY SDKS-5815: Native success retains the previous clientError;
+      // no public reset is available. Do not retry the same callback after a failure.
       let result = await callback.sign { @Sendable config in
         setLoggerIfSupported(config as AnyObject, logger: resolvedLogger)
         if !jsClaims.isEmpty { config.claims = jsClaims }
@@ -268,11 +271,10 @@ public class RNPingBindingCommon: NSObject {
       case .success:
         handlers.resolve(createJourneyResultPayload(type: "success"))
       case .failure(let error):
-        let code = resolveBindingErrorCode(error, defaultCode: .signError)
-        handlers.reject(
-          GenericError(type: .bindingError, error: code.rawValue, message: error.localizedDescription),
-          underlying: error as NSError
-        )
+        let rejection = makeRejection(for: error, defaultCode: .signError) {
+          resolvedLogger?.w($0, error: nil)
+        }
+        handlers.reject(rejection.error, underlying: rejection.underlying)
       }
     }
   }
