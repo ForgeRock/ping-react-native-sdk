@@ -132,4 +132,24 @@ public class RNPingBindingImpl: NSObject {
   ) {
     RNPingBindingCommon.deleteAllKeys(resolver: resolve, rejecter: rejecter)
   }
+
+  /// Migrates legacy ForgeRock device binding keys into the new SDK storage.
+  /// - Parameters:
+  ///   - options: Migration options (callId, accessGroup, cleanupLegacyData).
+  ///   - config: Per-call runtime configuration (loggerId, userKeyStorageId).
+  ///   - resolve: Promise resolver — receives a `migrated`/`not-needed` payload on success.
+  ///   - rejecter: Promise rejecter — receives a `GenericError` on failure.
+  @objc public static func migrateLegacyKeys(
+    _ options: NSDictionary,
+    config: NSDictionary,
+    resolve: @escaping RCTPromiseResolveBlock,
+    rejecter: @escaping RCTPromiseRejectBlock
+  ) {
+    RNPingBindingCommon.migrateLegacyKeys(
+      options,
+      config: config,
+      resolver: resolve,
+      rejecter: rejecter
+    )
+  }
 }

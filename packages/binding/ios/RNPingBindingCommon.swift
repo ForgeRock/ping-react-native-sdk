@@ -375,6 +375,100 @@ public class RNPingBindingCommon: NSObject {
     }
   }
 
+  // MARK: - Legacy key migration
+
+  /// Migrates legacy ForgeRock device binding keys into the new SDK storage.
+  ///
+  /// The native SDK also auto-migrates (without an access group) at first
+  /// Journey creation, bind, or sign. Call this before any Journey activity
+  /// when the legacy app used a keychain access group.
+  ///
+  /// - Parameters:
+  ///   - options: Migration options (callId, accessGroup, cleanupLegacyData).
+  ///   - config: Per-call config (loggerId, userKeyStorageId).
+  ///   - resolver: Promise resolver called with a `{ "type": "migrated" | "not-needed" }` payload.
+  ///   - rejecter: Promise rejecter called with `BINDING_MIGRATION_ERROR` on failure.
+  ///
+  /// - Note: iOS emits no migration progress events because the native SDK has
+  ///   no progress primitive. Android emits intermediate progress events.
+  @objc
+  public static func migrateLegacyKeys(
+    _ options: NSDictionary,
+    config: NSDictionary,
+    resolver: @escaping RCTPromiseResolveBlock,
+    rejecter: @escaping RCTPromiseRejectBlock
+  ) {
+    let handlers = PromiseBridge<NSDictionary>(resolver: resolver, rejecter: rejecter)
+    let loggerId = parseStringConfig(config, key: "loggerId")
+    let userKeyStorageId = parseStringConfig(config, key: "userKeyStorageId")
+    let parsed: (callId: String, accessGroup: String, cleanupLegacyData: Bool?)
+    do {
+      parsed = try parseMigrationOptions(options)
+      try validateMigrationConfig(config)
+    } catch {
+      handlers.reject(GenericError(
+        type: .argumentError,
+        error: BindingErrorCode.invalidConfig.rawValue,
+        message: error.localizedDescription
+      ))
+      return
+    }
+
+    Task {
+      let accessGroup = parsed.accessGroup.isEmpty ? nil : parsed.accessGroup
+      let cleanup = parsed.cleanupLegacyData ?? true
+      do {
+        let logger = await resolveLoggerFromCore(loggerId)
+        let destinationStorage = (try await resolveMigrationStorageConfig(userKeyStorageId))?.storage
+          ?? UserKeyStorageConfig().storage
+
+        let didMigrate = try await LegacyMigrationCoordinator.shared.run {
+          guard try legacyMigrationDataExists(accessGroup: accessGroup) else {
+            return false
+          }
+          let didMigrate = try await executeMigration(destination: destinationStorage) { storage in
+            try await BindingMigration.migrate(
+              accessGroup: accessGroup,
+              logger: logger,
+              cleanupLegacyData: cleanup,
+              storageConfig: UserKeyStorageConfig(storage: storage)
+            )
+          }
+          try verifyMigrationCleanupIfRequested(cleanup) {
+            try legacyMigrationDataExists(accessGroup: accessGroup)
+          }
+          return didMigrate
+        }
+        handlers.resolve(["type": didMigrate ? "migrated" : "not-needed"])
+      } catch let error as MigrationError {
+        switch mapMigrationError(error, legacyDataExists: {
+          try legacyMigrationDataExists(accessGroup: accessGroup)
+        }) {
+        case .notNeeded:
+          handlers.resolve(["type": "not-needed"])
+        case .failure(let code, let message):
+          handlers.reject(GenericError(
+            type: .bindingError,
+            error: code.rawValue,
+            message: message
+          ), underlying: error as NSError)
+        }
+      } catch let error as MigrationOptionValidationError {
+        handlers.reject(GenericError(
+          type: .argumentError,
+          error: BindingErrorCode.invalidConfig.rawValue,
+          message: error.message
+        ))
+      } catch {
+        handlers.reject(GenericError(
+          type: .bindingError,
+          error: BindingErrorCode.migrationError.rawValue,
+          message: error.localizedDescription
+        ), underlying: error as NSError)
+      }
+    }
+  }
+
   // MARK: - Callback resolvers
 
   /// Fetches the `DeviceBindingCallback` at `index` from the active journey session.
@@ -405,6 +499,106 @@ public class RNPingBindingCommon: NSObject {
     bridgeConfig.prompt = Prompt(title: title, subtitle: subtitle, description: description)
     if let appPin { configureAppPinConfig(bridgeConfig, appPin: appPin) }
     return bridgeConfig
+  }
+
+  /// Parses migration options from the JS payload.
+  ///
+  /// - Parameter payload: Options dict (`callId`, `accessGroup`, `cleanupLegacyData`).
+  /// - Returns: Parsed values; `callId` is accepted for payload symmetry with
+  ///   Android progress events but unused on iOS (no native progress primitive).
+  /// - Throws: `MigrationOptionValidationError` for a supplied value of the wrong type.
+  static func parseMigrationOptions(
+    _ payload: NSDictionary
+  ) throws -> (callId: String, accessGroup: String, cleanupLegacyData: Bool?) {
+    try validateStringMigrationOption(payload, key: "callId")
+    try validateStringMigrationOption(payload, key: "accessGroup")
+    if let cleanup = payload["cleanupLegacyData"],
+       !(cleanup is NSNull), !(cleanup is Bool) {
+      throw MigrationOptionValidationError("cleanupLegacyData must be a boolean when supplied.")
+    }
+    return (
+      callId: payload["callId"] as? String ?? "",
+      accessGroup: (payload["accessGroup"] as? String ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      cleanupLegacyData: payload["cleanupLegacyData"] as? Bool
+    )
+  }
+
+  /// Verifies that an optional migration string has the expected native bridge type.
+  /// - Parameters:
+  ///   - payload: JS migration options.
+  ///   - key: Option name to validate.
+  /// - Throws: `MigrationOptionValidationError` for a non-null, non-string value.
+  private static func validateStringMigrationOption(_ payload: NSDictionary, key: String) throws {
+    if let value = payload[key], !(value is NSNull), !(value is String) {
+      throw MigrationOptionValidationError("\(key) must be a string when supplied.")
+    }
+  }
+
+  /// Validates the resolved per-call migration configuration.
+  /// - Parameter config: Registered storage and logger identifiers supplied by the JS facade.
+  /// - Throws: `MigrationOptionValidationError` for a non-string storage identifier.
+  static func validateMigrationConfig(_ config: NSDictionary) throws {
+    try validateStringMigrationOption(config, key: "userKeyStorageId")
+  }
+
+  /// Bridge outcome for a native `MigrationError`.
+  enum MigrationErrorOutcome {
+    /// No migration is needed for this invocation.
+    case notNeeded
+    /// Migration failed; carries the rejection code and message.
+    case failure(code: BindingErrorCode, message: String)
+  }
+
+  /// Maps a native `MigrationError` to a bridge outcome.
+  ///
+  /// - Parameters:
+  ///   - error: Native migration error.
+  ///   - legacyDataExists: Throwing metadata probe used to verify native `noLegacyDataFound`.
+  /// - Returns: Confirmed absence, a prior-attempt outcome, or a migration failure.
+  ///
+  /// Native `migrate()` currently returns early when its attempted flag is set.
+  /// `alreadyMigrated` is mapped defensively in case another SDK version throws it.
+  static func mapMigrationError(
+    _ error: MigrationError,
+    legacyDataExists: () throws -> Bool
+  ) -> MigrationErrorOutcome {
+    switch error {
+    case .noLegacyDataFound:
+      do {
+        if try legacyDataExists() {
+          return .failure(
+            code: .migrationError,
+            message: "Native migration reported no legacy data, but legacy metadata remains."
+          )
+        }
+        return .notNeeded
+      } catch {
+        return .failure(code: .migrationError, message: error.localizedDescription)
+      }
+    case .alreadyMigrated:
+      return .notNeeded
+    case .failedToReadLegacyKeys(let underlying), .failedToSaveKeys(let underlying):
+      // The native SDK wraps some destination write failures as failedToReadLegacyKeys.
+      return .failure(code: .migrationError, message: "Device binding migration failed: \(underlying.localizedDescription)")
+    case .failedToDeleteLegacyData(let underlying):
+      return .failure(code: .migrationError, message: "Failed to delete legacy keychain data: \(underlying.localizedDescription)")
+    case .invalidLegacyData(let detail):
+      return .failure(code: .migrationError, message: "Invalid legacy binding data: \(detail)")
+    }
+  }
+
+  /// Resolves the custom `UserKeyStorageConfig` for migration from the
+  /// registered storage handle, mirroring bind/sign storage resolution.
+  /// - Throws: `MigrationOptionValidationError` when a supplied identifier is not registered.
+  static func resolveMigrationStorageConfig(_ userKeyStorageId: String?) async throws -> UserKeyStorageConfig? {
+    guard let userKeyStorageId, !userKeyStorageId.isEmpty else { return nil }
+    guard let storage = await resolveUserKeyStorageFromCore(userKeyStorageId) else {
+      throw MigrationOptionValidationError(
+        "No registered user-key storage configuration exists for this handle."
+      )
+    }
+    return userKeyStorageConfig(storage)
   }
 
 #if DEBUG

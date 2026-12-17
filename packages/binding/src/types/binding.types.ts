@@ -6,7 +6,11 @@
  */
 
 import { PingError } from '@ping-identity/rn-types';
-import type { JourneyInstance, LoggerInstance } from '@ping-identity/rn-types';
+import type {
+  BindingUserKeyStorageHandle,
+  JourneyInstance,
+  LoggerInstance,
+} from '@ping-identity/rn-types';
 
 /**
  * Prompt text sent from AM for biometric / PIN authentication dialogs.
@@ -183,13 +187,7 @@ export type BindingJourneySignOptions = {
   jwt?: BindingJwtConfig;
 };
 
-declare const userKeyStorageHandleBrand: unique symbol;
-
-export type UserKeyStorage = Readonly<{
-  id: string;
-  kind: 'binding_user_key_storage';
-  [userKeyStorageHandleBrand]: true;
-}>;
+export type UserKeyStorage = BindingUserKeyStorageHandle;
 
 /**
  * Optional custom collectors/selectors for app-owned UI.
@@ -329,6 +327,108 @@ export type BindingErrorCode =
   | 'BINDING_KEY_DELETE_ERROR'
   | 'BINDING_KEY_INVALIDATED'
   | 'BINDING_AUTH_FAILED'
+  | 'BINDING_MIGRATION_ERROR'
   | (string & {});
+
+/**
+ * Progress event emitted while a legacy key migration runs.
+ *
+ * @remarks
+ * Android emits the full event sequence natively. iOS emits no migration
+ * progress events because its native migration has no progress primitive.
+ */
+export type BindingMigrationProgressEvent =
+  | { callId: string; status: 'started' }
+  | {
+      callId: string;
+      status: 'in-progress';
+      /** 1-based index of the step now running. */
+      currentStep: number;
+      /** Total number of migration steps. */
+      totalSteps: number;
+      message?: string;
+    }
+  | { callId: string; status: 'step-completed'; message?: string }
+  | { callId: string; status: 'success'; message?: string }
+  | { callId: string; status: 'error'; message?: string };
+
+/**
+ * Options for migrating legacy ForgeRock device binding keys.
+ *
+ * @remarks
+ * Call `migrateLegacyKeys` before creating any Journey client or running
+ * bind/sign on iOS. The native iOS SDK auto-migrates (without an access
+ * group) at first Journey creation, bind, or sign, and its run-once marker
+ * would then skip a later migration that specifies `accessGroup`.
+ *
+ * Android migrates automatically at app startup (no app-developer code
+ * required) and the explicit call is idempotent. Binding, signing, and key
+ * operations wait for the startup attempt to complete.
+ */
+export type BindingMigrationOptions = {
+  /**
+   * Keychain access group the legacy ForgeRock app stored its keys under
+   * (iOS only).
+   *
+   * @remarks
+   * Required when the legacy app restricted its keychain items to a shared
+   * access group (e.g. `"<TEAM_ID>.com.myapp.shared"`). Android rejects this
+   * option with `BINDING_INVALID_CONFIG`.
+   */
+  accessGroup?: string;
+  /**
+   * Whether legacy ForgeRock keychain data is deleted after a successful
+   * migration (iOS only). Defaults to `true`.
+   *
+   * @remarks
+   * Android always cleans up legacy data after migration and rejects
+   * `false` with `BINDING_INVALID_CONFIG`.
+   */
+  cleanupLegacyData?: boolean;
+  /**
+   * Optional callback receiving progress events for this migration call.
+   *
+   * @remarks
+   * Events are filtered to this call. Only Android emits progress events;
+   * iOS emits none.
+   */
+  onProgress?: (event: BindingMigrationProgressEvent) => void;
+  /**
+   * Optional JavaScript logger instance.
+   *
+   * @remarks
+   * Must be created by `@ping-identity/rn-logger` (`logger(...)`).
+   * Android native migration logs use a fixed logger and are not forwarded
+   * to this instance.
+   */
+  logger?: LoggerInstance;
+  /**
+   * Handle returned by `configureBindingUserKeyStorage(...)` used as the
+   * migration destination (iOS only).
+   *
+   * @remarks
+   * Android only migrates into the default user key storage and rejects
+   * this option with `BINDING_INVALID_CONFIG`.
+   */
+  userKeyStorage?: UserKeyStorage;
+};
+
+/**
+ * Outcome of a legacy key migration request.
+ *
+ * @remarks
+ * `not-needed` means no legacy data exists or this invocation wrote no keys.
+ * This includes Android startup auto-migration, already-migrated keys, and an
+ * iOS native migration skipped after its in-process attempt marker was set.
+ * After a failed iOS attempt, retry in a fresh app process before Journey use.
+ */
+export type BindingMigrationResult =
+  | {
+      /** Legacy keys were found and migrated into the new storage. */
+      type: 'migrated';
+      /** Optional native detail message (Android only). */
+      message?: string;
+    }
+  | { type: 'not-needed' };
 
 export type { JourneyInstance };

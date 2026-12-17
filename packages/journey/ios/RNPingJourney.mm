@@ -178,27 +178,15 @@ RCT_EXPORT_MODULE()
 }
 
 // Bridges `start(journeyId, journeyName, options)`.
-// Converts optional start flags into a dictionary payload for Swift.
+// Forwards optional start flags to the shared Swift implementation.
 - (void)start:(NSString *)journeyId
     journeyName:(NSString *)journeyName
-        options:(JS::NativeRNPingJourney::JourneyOptions &)options
+        options:(NSDictionary *)options
         resolve:(RCTPromiseResolveBlock)resolve
          reject:(RCTPromiseRejectBlock)reject {
-  NSMutableDictionary *opts = [NSMutableDictionary new];
-  if (options.forceAuth().has_value()) {
-    opts[@"forceAuth"] = @(options.forceAuth().value());
-  }
-  if (options.noSession().has_value()) {
-    opts[@"noSession"] = @(options.noSession().value());
-  }
-  NSString *verificationUri = options.verificationUri();
-  if (verificationUri != nil) {
-    opts[@"verificationUri"] = verificationUri;
-  }
-
   [[self swiftImpl] start:journeyId
               journeyName:journeyName
-                  options:opts
+                  options:options ?: @{}
                  resolver:resolve
                  rejecter:reject];
 }
@@ -246,23 +234,14 @@ RCT_EXPORT_MODULE()
 }
 
 // Bridges `startBackchannel(journeyId, backchannelUri, options)`.
-// Converts optional start flags into a dictionary payload for Swift.
 - (void)startBackchannel:(NSString *)journeyId
           backchannelUri:(NSString *)backchannelUri
-                 options:(JS::NativeRNPingJourney::JourneyOptions &)options
+                 options:(NSDictionary *)options
                  resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject {
-  NSMutableDictionary *opts = [NSMutableDictionary new];
-  if (options.forceAuth().has_value()) {
-    opts[@"forceAuth"] = @(options.forceAuth().value());
-  }
-  if (options.noSession().has_value()) {
-    opts[@"noSession"] = @(options.noSession().value());
-  }
-
   [[self swiftImpl] startBackchannel:journeyId
                         redirectUri:backchannelUri
-                            options:opts
+                            options:options ?: @{}
                            resolver:resolve
                            rejecter:reject];
 }

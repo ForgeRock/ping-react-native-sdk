@@ -23,4 +23,5 @@ enum BindingErrorCode: String {
   case keyDeleteError = "BINDING_KEY_DELETE_ERROR"
   case keyInvalidated = "BINDING_KEY_INVALIDATED"
   case authFailed = "BINDING_AUTH_FAILED"
+  case migrationError = "BINDING_MIGRATION_ERROR"
 }

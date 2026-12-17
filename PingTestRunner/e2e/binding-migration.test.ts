@@ -1,0 +1,209 @@
+/*
+ * Copyright (c) 2026 Ping Identity Corporation. All rights reserved.
+ *
+ * This software may be modified and distributed under the terms
+ * of the MIT license. See the LICENSE file for details.
+ */
+
+/**
+ * E2E: legacy device binding key migration.
+ *
+ * Tier 1 (CI-safe, fresh install): asserts bridge wiring — the scenario runs
+ * `migrateLegacyKeys()` and renders a deterministic outcome. A fresh install
+ * has no legacy ForgeRock data, so `not-needed` is the expected result.
+ *
+ * Tier 2 (seeder-driven): the scenario's `LegacyBindingSeeder` native module
+ * fabricates the exact legacy ForgeRock storage format (real key material +
+ * legacy metadata) on-device, so the full round-trip — seed → migrate →
+ * `migrated` → keys visible — runs without installing a legacy-SDK build.
+ *
+ * The final tenant-bound check (a sign *journey* succeeds against a live
+ * server, proving the server record still matches the migrated key) stays a
+ * manual/BrowserStack step per packages/binding/MIGRATION.md.
+ */
+import { device, element, by, waitFor } from 'detox';
+import { expect as jestExpect } from '@jest/globals';
+import { assertAppReady } from './setup';
+
+async function readText(testId: string): Promise<string> {
+  const attrs = await element(by.id(testId)).getAttributes();
+  return (attrs as { text?: string }).text ?? '';
+}
+
+describe('Binding legacy key migration — bridge verification', () => {
+  beforeAll(async () => {
+    await device.launchApp({
+      newInstance: true,
+      permissions:
+        device.getPlatform() === 'ios' ? { notifications: 'NO' as const } : {},
+      launchArgs: {
+        PING_TEST_SCENARIO: 'binding-migration',
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await device.terminateApp();
+  });
+
+  it('app launches in binding-migration scenario', async () => {
+    await assertAppReady();
+  });
+
+  it('migrateLegacyKeys() on a fresh install resolves not-needed', async () => {
+    await element(by.id('migration-run-btn')).tap();
+    await waitFor(element(by.id('migration-result')))
+      .toBeVisible()
+      .withTimeout(15000);
+
+    const result = JSON.parse(await readText('migration-result'));
+    // An isolated fresh install has no legacy data, even after startup migration.
+    jestExpect(result.type).toBe('not-needed');
+  });
+
+  it('progress surface renders a terminal or default state', async () => {
+    const progressText = await readText('migration-progress');
+    // Fresh install: 'no-events' default or a terminal event JSON when progress fired.
+    const isDefault = progressText === 'no-events';
+    const isEventJson = progressText.includes('"callId"');
+    jestExpect(isDefault || isEventJson).toBe(true);
+  });
+
+  it('getAllKeys() returns after migration', async () => {
+    await element(by.id('migration-keys-btn')).tap();
+    await waitFor(element(by.id('migration-keys-count')))
+      .toBeVisible()
+      .withTimeout(10000);
+
+    const count = parseInt(await readText('migration-keys-count'), 10);
+    jestExpect(Number.isNaN(count)).toBe(false);
+  });
+});
+
+const androidOnlyIt = device.getPlatform() === 'android' ? it : it.skip;
+
+describe('Binding legacy key migration — seeder round-trip', () => {
+  beforeAll(async () => {
+    await device.launchApp({
+      newInstance: true,
+      permissions:
+        device.getPlatform() === 'ios' ? { notifications: 'NO' as const } : {},
+      launchArgs: {
+        PING_TEST_SCENARIO: 'binding-migration',
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await device.terminateApp();
+  });
+
+  it('seeds legacy ForgeRock binding data on-device', async () => {
+    await element(by.id('migration-seed-btn')).tap();
+    await waitFor(element(by.id('migration-seed-state')))
+      .toHaveText('seeded')
+      .withTimeout(15000);
+  });
+
+  it('migrates the seeded legacy data and reports migrated', async () => {
+    await element(by.id('migration-run-btn')).tap();
+    await waitFor(element(by.id('migration-result')))
+      .toBeVisible()
+      .withTimeout(15000);
+
+    const result = JSON.parse(await readText('migration-result'));
+    // The seeder wrote real legacy-format data, so migration must report it.
+    jestExpect(result.type).toBe('migrated');
+  });
+
+  it('getAllKeys() exposes the migrated user key', async () => {
+    await element(by.id('migration-keys-btn')).tap();
+    await waitFor(element(by.id('migration-keys-count')))
+      .toBeVisible()
+      .withTimeout(10000);
+
+    const count = parseInt(await readText('migration-keys-count'), 10);
+    jestExpect(count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the migrated legacy key still signs and verifies', async () => {
+    await element(by.id('migration-sign-btn')).tap();
+    await waitFor(element(by.id('migration-sign-result')))
+      .toBeVisible()
+      .withTimeout(15000);
+
+    const result = JSON.parse(await readText('migration-sign-result'));
+    // Real key material generated by the seeder, loaded at the legacy/new
+    // alias, signed and verified on-device. No tenant or live journey needed.
+    jestExpect(result.verified).toBe(true);
+    jestExpect(result.alias.length).toBeGreaterThan(0);
+  });
+
+  it('re-running migration is idempotent (not-needed)', async () => {
+    const previousResult = await readText('migration-result');
+    await element(by.id('migration-run-btn')).tap();
+    // Native completion may precede observation of the brief empty result state.
+    // Waiting for text to change covers immediate and delayed completions.
+    await waitFor(element(by.id('migration-result')))
+      .not.toHaveText(previousResult)
+      .withTimeout(15000);
+
+    const result = JSON.parse(await readText('migration-result'));
+    // Legacy data was consumed by the previous migration on both platforms:
+    // Android's flow aborts at step 1 once the legacy repo is gone, and iOS
+    // reports noLegacyDataFound after cleanupLegacyData deleted the items.
+    jestExpect(result.type).toBe('not-needed');
+  });
+});
+
+describe('Binding legacy key migration — Android startup auto-migration', () => {
+  beforeAll(async () => {
+    await device.launchApp({
+      newInstance: true,
+      permissions:
+        device.getPlatform() === 'ios' ? { notifications: 'NO' as const } : {},
+      launchArgs: {
+        PING_TEST_SCENARIO: 'binding-migration',
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await device.terminateApp();
+  });
+
+  androidOnlyIt(
+    'seeded legacy data migrates on relaunch without a JS call',
+    async () => {
+      await element(by.id('migration-seed-btn')).tap();
+      await waitFor(element(by.id('migration-seed-state')))
+        .toHaveText('seeded')
+        .withTimeout(15000);
+
+      // A new app process triggers the RN package's startup provider. Never tap
+      // Run Migration: the migrated record proves startup migration ran with
+      // zero app-developer JS code.
+      await device.launchApp({
+        newInstance: true,
+        launchArgs: {
+          PING_TEST_SCENARIO: 'binding-migration',
+        },
+      });
+      await assertAppReady();
+
+      await element(by.id('migration-keys-btn')).tap();
+      await waitFor(element(by.id('migration-keys-count')))
+        .toBeVisible()
+        .withTimeout(15000);
+      const count = parseInt(await readText('migration-keys-count'), 10);
+      jestExpect(count).toBeGreaterThanOrEqual(1);
+
+      await element(by.id('migration-sign-btn')).tap();
+      await waitFor(element(by.id('migration-sign-result')))
+        .toBeVisible()
+        .withTimeout(15000);
+      const sign = JSON.parse(await readText('migration-sign-result'));
+      jestExpect(sign.verified).toBe(true);
+    },
+  );
+});

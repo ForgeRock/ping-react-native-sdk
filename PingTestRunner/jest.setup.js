@@ -44,12 +44,15 @@ jest.mock('../packages/binding/src/NativeRNPingBinding', () => ({
     getAllKeys: jest.fn(async () => []),
     deleteKey: jest.fn(async () => null),
     deleteAllKeys: jest.fn(async () => null),
+    migrateLegacyKeys: jest.fn(async () => ({ type: 'not-needed' })),
   })),
   toNativeBindOptions: jest.fn((options) => options),
   toNativeSignOptions: jest.fn((options) => options),
   toNativeConfigOptions: jest.fn((config) => config),
   fromNativeJourneyResult: jest.fn((result) => result),
   fromNativeUserKeys: jest.fn((result) => result),
+  toNativeMigrationOptions: jest.fn((options) => options),
+  fromNativeMigrationResult: jest.fn((result) => result),
 }));
 
 // ---------- rn-device-client ----------

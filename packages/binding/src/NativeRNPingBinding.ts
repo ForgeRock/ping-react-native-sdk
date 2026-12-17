@@ -11,6 +11,7 @@ import type {
   BindingJourneyBindOptions,
   BindingJourneyResult,
   BindingJourneySignOptions,
+  BindingMigrationResult,
   UserKeyOption,
 } from './types';
 
@@ -107,6 +108,15 @@ export interface Spec extends TurboModule {
    * @returns A promise that resolves when all keys have been deleted.
    */
   deleteAllKeys(): Promise<Object>;
+
+  /**
+   * Migrates legacy ForgeRock device binding keys into the new SDK storage.
+   *
+   * @param options - Migration options payload (callId, accessGroup, cleanupLegacyData).
+   * @param config - Per-call binding runtime configuration payload.
+   * @returns A promise resolving to a migration result payload.
+   */
+  migrateLegacyKeys(options: Object, config: Object): Promise<Object>;
 }
 /* eslint-enable @typescript-eslint/no-wrapper-object-types */
 
@@ -206,4 +216,30 @@ export function fromNativeJourneyResult(result: object): BindingJourneyResult {
  */
 export function fromNativeUserKeys(result: object): UserKeyOption[] {
   return result as unknown as UserKeyOption[];
+}
+
+/**
+ * Casts migration options to a codegen-compatible object.
+ *
+ * @param options - Migration options including the call identifier.
+ * @returns Codegen-compatible object.
+ */
+export function toNativeMigrationOptions(options: {
+  callId: string;
+  accessGroup?: string;
+  cleanupLegacyData?: boolean;
+}): Record<string, unknown> {
+  return options as unknown as Record<string, unknown>;
+}
+
+/**
+ * Casts the native payload to a typed migration result.
+ *
+ * @param result - Native result payload.
+ * @returns Typed migration result.
+ */
+export function fromNativeMigrationResult(
+  result: object,
+): BindingMigrationResult {
+  return result as unknown as BindingMigrationResult;
 }

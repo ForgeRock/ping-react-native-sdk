@@ -26,6 +26,12 @@ class RNPingBindingModule(reactContext: ReactApplicationContext) :
 
   override fun getName(): String = NAME
 
+  /** Cancels bridge work when this React Native instance is disposed. */
+  override fun invalidate() {
+    RNPingBindingCommon.invalidate()
+    super.invalidate()
+  }
+
   /**
    * Executes a Journey-scoped DeviceBindingCallback.
    *
@@ -86,6 +92,17 @@ class RNPingBindingModule(reactContext: ReactApplicationContext) :
 
   override fun deleteAllKeys(promise: Promise) {
     RNPingBindingCommon.deleteAllKeys(promise)
+  }
+
+  /**
+   * Migrates legacy ForgeRock device binding keys into the new SDK storage.
+   *
+   * @param options Migration options payload.
+   * @param config Per-call binding runtime configuration.
+   * @param promise React Native promise.
+   */
+  override fun migrateLegacyKeys(options: ReadableMap, config: ReadableMap, promise: Promise) {
+    RNPingBindingCommon.migrateLegacyKeys(options, config, promise)
   }
 
   companion object {
