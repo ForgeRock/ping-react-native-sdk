@@ -117,22 +117,25 @@ internal suspend fun bridgePinCollector(
 
   val requestId = UUID.randomUUID().toString()
   val deferred = CompletableDeferred<CharArray?>()
+  val storageInteractionOwner = BindingStorageCoordinator.beginPinCollection()
   pendingPinRequests[requestId] = deferred
 
-  val params = Arguments.createMap().apply {
-    putString("requestId", requestId)
-    putString("title", prompt.title)
-    putString("subtitle", prompt.subtitle)
-    putString("description", prompt.description)
-  }
-  emitter.emit(PIN_REQUIRED_EVENT, params)
-
-  val result = withTimeoutOrNull(PIN_TIMEOUT_MS) { deferred.await() }
-    ?: run {
-      pendingPinRequests.remove(requestId)
-      throw RuntimeException("PIN collection timed out")
+  try {
+    val params = Arguments.createMap().apply {
+      putString("requestId", requestId)
+      putString("title", prompt.title)
+      putString("subtitle", prompt.subtitle)
+      putString("description", prompt.description)
     }
-  return result ?: throw RuntimeException("PIN collection cancelled")
+    emitter.emit(PIN_REQUIRED_EVENT, params)
+
+    val result = withTimeoutOrNull(PIN_TIMEOUT_MS) { deferred.await() }
+      ?: throw RuntimeException("PIN collection timed out")
+    return result ?: throw RuntimeException("PIN collection cancelled")
+  } finally {
+    pendingPinRequests.remove(requestId)
+    BindingStorageCoordinator.endPinCollection(storageInteractionOwner)
+  }
 }
 
 /**

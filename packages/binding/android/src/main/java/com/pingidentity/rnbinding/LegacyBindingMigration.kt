@@ -6,6 +6,7 @@
  */
 package com.pingidentity.rnbinding
 
+import android.content.Context
 import com.pingidentity.device.binding.CryptoKey
 import com.pingidentity.device.binding.UserKey
 import com.pingidentity.device.binding.UserKeysStorage
@@ -24,6 +25,7 @@ internal object LegacyBindingMigration {
   private const val APP_PIN_STEP_DESCRIPTION =
     "Migrate App PIN keystore file to new encrypted keystore file"
   internal const val PRESERVED_USER_IDS_STATE = "rnBinding.preservedUserIds"
+  private const val CURRENT_AUTH_TYPES_STATE = "rnBinding.currentAuthTypes"
   private const val APP_PIN_KEYS_STATE = "rnBinding.appPinKeys"
 
   /**
@@ -57,16 +59,25 @@ internal object LegacyBindingMigration {
       it.authType == DeviceBindingAuthenticationType.APPLICATION_PIN
     }
     val preservedUserIds: Set<String> = getValue(PRESERVED_USER_IDS_STATE) ?: emptySet()
+    val currentAuthTypes: Map<String, DeviceBindingAuthenticationType> =
+      getValue(CURRENT_AUTH_TYPES_STATE) ?: emptyMap()
     appPinKeys.forEach { key ->
       val keyAlias = CryptoKey(key.userId).keyAlias
       val legacyStore = LegacyEncryptedFileKeyStore(keyAlias)
+      val currentAuthType = currentAuthTypes[key.userId] ?: key.authType
+      if (key.userId in preservedUserIds &&
+        currentAuthType != DeviceBindingAuthenticationType.APPLICATION_PIN
+      ) {
+        deleteLegacyAppPinFile(context, legacyStore)
+        return@forEach
+      }
       val destination = AppPinConfig().apply {
         storage { fileName = "$fileName.$keyAlias" }
       }.storage()
       val destinationBytes = destination.get()
 
       if (key.userId in preservedUserIds && destinationBytes?.isNotEmpty() == true) {
-        legacyStore.delete(context)
+        deleteLegacyAppPinFile(context, legacyStore)
         return@forEach
       }
 
@@ -88,9 +99,18 @@ internal object LegacyBindingMigration {
           "App PIN credential is missing."
         }
       }
-      legacyStore.delete(context)
+      deleteLegacyAppPinFile(context, legacyStore)
     }
     MigrationStepResult.CONTINUE
+  }
+
+  /** Requests legacy file deletion and preserves metadata when the file remains. */
+  private fun deleteLegacyAppPinFile(
+    context: Context,
+    legacyStore: LegacyEncryptedFileKeyStore,
+  ) {
+    legacyStore.delete(context)
+    check(!legacyStore.exist(context)) { "Legacy App PIN credential file could not be deleted." }
   }
 
   /**
@@ -104,8 +124,10 @@ internal object LegacyBindingMigration {
       val result = legacyReadStep.execute(this)
       if (result == MigrationStepResult.CONTINUE) {
         val legacyKeys: List<UserKey> = getValue("keys") ?: emptyList()
-        val currentUserIds = UserKeysStorage().findAll().map { it.userId }.toSet()
+        val currentKeys = UserKeysStorage().findAll()
+        val currentUserIds = currentKeys.map { it.userId }.toSet()
         state[PRESERVED_USER_IDS_STATE] = currentUserIds
+        state[CURRENT_AUTH_TYPES_STATE] = currentKeys.associate { it.userId to it.authType }
         state[APP_PIN_KEYS_STATE] = legacyKeys
         state["keys"] = keysToMigrate(legacyKeys, currentUserIds)
       }

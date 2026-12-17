@@ -70,9 +70,6 @@ object RNPingBindingCommon {
 
   private val migrationLock = ReentrantLock()
 
-  // Serializes bridge-owned writes to default storage. Arbitrary native SDK callers
-  // need their own coordination; this is not a global native-storage transaction.
-  private val defaultStorageMutex = Mutex()
   private val migrationObservers = CopyOnWriteArraySet<String>()
 
   // A native signing callback retains mutable clientError across attempts.
@@ -146,6 +143,7 @@ object RNPingBindingCommon {
     migrationLock.withLock {
       scope.cancel()
       migrationScope.cancel()
+      BindingStorageCoordinator.reset()
       invalidatePendingBindingRequests()
       scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
       migrationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -225,7 +223,7 @@ object RNPingBindingCommon {
       }
       val jsDeviceName = parseStringOption(options, "deviceName")
       val jsSigningAlgorithm = parseStringOption(options, "signingAlgorithm")
-      val result = withDefaultStorageWriteLock(callConfig.userKeyStorageId == null) {
+      val result = BindingStorageCoordinator.withBindingOperation {
         callback.bind {
           logger = resolvedLogger ?: Logger.NONE
           jsDeviceName?.let { deviceName = it }
@@ -342,7 +340,7 @@ object RNPingBindingCommon {
     scope.launchBridge(promise, BindingErrorCodes.BINDING_KEY_DELETE_ERROR) {
       awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val storage = userKeysStorage
-      val deleted = withDefaultStorageWriteLock {
+      val deleted = BindingStorageCoordinator.withWriteLock {
         storage.findAll().firstOrNull { it.id == keyId && it.userId == userId }?.let { key ->
           deleteKeyMaterial(key)
           storage.delete(key)
@@ -364,7 +362,7 @@ object RNPingBindingCommon {
     scope.launchBridge(promise, BindingErrorCodes.BINDING_KEY_DELETE_ERROR) {
       awaitLegacyMigration(requireApplicationContext(), allowFailedMigration = true)
       val storage = userKeysStorage
-      val errors = withDefaultStorageWriteLock {
+      val errors = BindingStorageCoordinator.withWriteLock {
         buildList {
           storage.findAll().forEach { key ->
             runCatching {
@@ -527,7 +525,7 @@ object RNPingBindingCommon {
 
   /** Runs one native attempt at a time and reports its exact metadata insertions. */
   private suspend fun runLegacyMigration(appContext: Context): MigrationOutcome =
-    defaultStorageMutex.withLock {
+    BindingStorageCoordinator.withWriteLock {
       var migrated = false
       var message: String? = null
       var finished = false
@@ -557,6 +555,9 @@ object RNPingBindingCommon {
         check(finished) { "Native migration completed without a terminal result." }
         migrationLock.withLock { terminalMigrationFailure = null }
         MigrationOutcome(migrated, message)
+      } catch (exception: BindingStorageCoordinator.InputPendingException) {
+        // This is a UI concurrency conflict, not a legacy migration failure.
+        throw exception
       } catch (exception: CancellationException) {
         // Invalidation already clears retained failure state for the replacement lifecycle.
         throw exception
@@ -573,22 +574,6 @@ object RNPingBindingCommon {
   private fun signingMutexFor(callback: DeviceSigningVerifierCallback): Mutex =
     signingLockGuard.withLock { signingLocks.getOrPut(callback) { Mutex() } }
 
-  /**
-   * Serializes bridge-owned writes to the shared native default user-key storage.
-   *
-   * @param usesDefaultStorage Whether this operation uses default rather than custom storage.
-   * @param block The native read-transform-write operation to perform.
-   * @return The operation's result.
-   * @throws The original operation exception, propagated unchanged to the bridge caller.
-   */
-  private suspend fun <T> withDefaultStorageWriteLock(
-    usesDefaultStorage: Boolean = true,
-    block: suspend () -> T,
-  ): T = if (usesDefaultStorage) {
-    defaultStorageMutex.withLock { block() }
-  } else {
-    block()
-  }
 
   /** Emits progress to each explicit caller waiting on the shared native attempt. */
   private fun emitMigrationProgress(

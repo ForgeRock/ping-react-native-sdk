@@ -127,6 +127,10 @@ if (form.canSubmit) {
 Use `pinCollector` and `userKeySelector` only when you want app-owned UI.
 When omitted, the native SDK default UI is used on each platform.
 
+On Android, resolve or cancel a pending PIN request before calling `deleteKey`,
+`deleteAllKeys`, or `migrateLegacyKeys`. While an app-owned PIN collector is waiting,
+these mutations reject instead of remaining queued behind its binding operation.
+
 ```ts
 import {
   createBindingClient,
