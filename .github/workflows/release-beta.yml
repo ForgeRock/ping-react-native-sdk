@@ -54,7 +54,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  authorize:
+    name: Approve release
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+    steps:
+      - name: Confirm release approval
+        run: echo "Beta release approved for ${GITHUB_REF_NAME}"
+
   release-beta:
+    needs: authorize
+    if: ${{ always() && (needs.authorize.result == 'success' || (inputs.dry_run && needs.authorize.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
