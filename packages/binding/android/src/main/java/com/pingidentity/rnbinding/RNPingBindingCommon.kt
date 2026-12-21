@@ -25,6 +25,7 @@ import com.pingidentity.logger.STANDARD
 import com.pingidentity.migration.Migration
 import com.pingidentity.migration.MigrationProgress
 import com.pingidentity.rncore.CoreRuntime
+import com.pingidentity.rncore.error.ClientErrorExtras
 import com.pingidentity.rncore.error.ErrorType
 import com.pingidentity.rncore.utils.launchBridge
 import kotlinx.coroutines.CancellationException
@@ -44,6 +45,9 @@ import kotlin.concurrent.withLock
 import kotlin.coroutines.coroutineContext
 
 private const val MIGRATION_PROGRESS_EVENT = "RNPingBinding_MigrationProgress"
+
+private const val CLIENT_ERROR_MISSING_WARNING =
+  "Device binding ceremony failed but the callback recorded no client error"
 
 /**
  * Shared implementation for device binding and signing-verifier operations on Android.
@@ -225,6 +229,8 @@ object RNPingBindingCommon {
           ErrorType.STATE_ERROR)
         return@launchBridge
       }
+      // Native success does not clear a client error recorded by an earlier failed attempt.
+      callback.clientError = ""
       val result = callback.bind {
         logger = resolvedLogger ?: Logger.NONE
         jsDeviceName?.let { deviceName = it }
@@ -237,8 +243,13 @@ object RNPingBindingCommon {
       result.fold(
         onSuccess = { promise.resolve(createJourneyResultPayload("success")) },
         onFailure = { error ->
+          // The native bind records the client error on the callback before returning the failure.
+          val extras = ClientErrorExtras.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(CLIENT_ERROR_MISSING_WARNING, null)
+          }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_BIND_ERROR),
-            error.localizedMessage ?: "Journey device binding callback execution failed.", throwable = error)
+            error.localizedMessage ?: "Journey device binding callback execution failed.",
+            throwable = error, extras = extras)
         }
       )
     }
@@ -276,6 +287,7 @@ object RNPingBindingCommon {
       }
       val jsSigningAlgorithm = parseStringOption(options, "signingAlgorithm")
       val jsClaims = parseClaims(options)
+      // Native success does not clear a client error recorded by an earlier failed attempt.
       callback.clientError = ""
       callback.sign {
         logger = resolvedLogger ?: Logger.NONE
@@ -302,8 +314,13 @@ object RNPingBindingCommon {
           }
         },
         onFailure = { error ->
+          // The native sign records the client error on the callback before returning the failure.
+          val extras = ClientErrorExtras.extras(callback.clientError) {
+            (resolvedLogger ?: Logger.NONE).w(CLIENT_ERROR_MISSING_WARNING, null)
+          }
           rejectWithError(promise, resolveBindingErrorCode(error, BindingErrorCodes.BINDING_SIGN_ERROR),
-            error.localizedMessage ?: "Journey device signing callback execution failed.", throwable = error)
+            error.localizedMessage ?: "Journey device signing callback execution failed.",
+            throwable = error, extras = extras)
         }
       )
     }

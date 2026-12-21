@@ -66,6 +66,31 @@ const client = createJourneyClient({
 });
 ```
 
+### Step 1.5: Add custom HTTP headers (optional)
+
+Pass `customHeaders` to send extra HTTP headers on every Journey request. Names must be valid
+HTTP tokens, values must be strings without control characters (horizontal tab is allowed), names are matched
+case-insensitively (duplicates are rejected), and SDK-managed names (`Accept-API-Version`,
+`Accept-Language`, `Content-Type`, `X-Requested-With`, `X-Requested-Platform`, and the session
+cookie name, `iPlanetDirectoryPro` unless you set `cookie`) are rejected because the native SDKs
+set them themselves. This validation runs in `createJourneyClient`; the
+native module is internal API and forwards header names as given, so do not call it directly.
+
+```ts
+const client = createJourneyClient({
+  serverUrl: 'https://example.com/am',
+  realm: 'alpha',
+  customHeaders: { 'x-trace-id': 'trace-123' },
+});
+```
+
+The SDK does not limit header size. Servers and proxies enforce their own limits and reject
+oversized headers, so keep values small.
+
+> **Warning:** Do not put secrets or credentials (access tokens, passwords, API keys) in these
+> headers. Values are held in JS and native memory for the lifetime of the client and are sent
+> on every Journey request.
+
 ### Step 2: Add OIDC module (with optional storage)
 
 Add `modules.oidc` when your Journey flow needs OIDC token/session operations (for example

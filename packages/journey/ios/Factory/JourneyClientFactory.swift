@@ -9,6 +9,7 @@ import Foundation
 import PingJourney
 import PingLogger
 import PingOidc
+import PingOrchestrate
 import PingStorage
 import RNPingCore
 
@@ -60,6 +61,15 @@ final class JourneyClientFactory {
       }
       if let cookie = payload.cookie {
         config.cookie = cookie
+      }
+      if !payload.customHeaders.isEmpty {
+        let customHeaders = payload.customHeaders
+        // .append keeps the default CustomHeader registered by Journey.
+        config.module(CustomHeader.config, mode: .append) { customHeaderConfig in
+          for (name, value) in customHeaders {
+            customHeaderConfig.header(name: name, value: value)
+          }
+        }
       }
       if let sessionStorage {
         config.module(PingJourney.SessionModule.config) { module in

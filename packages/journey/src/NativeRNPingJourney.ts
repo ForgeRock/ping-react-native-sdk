@@ -84,6 +84,8 @@ export type NativeJourneyConfig = {
   serverUrl: string;
   /** Optional network timeout in milliseconds. */
   timeout?: number;
+  /** Optional custom HTTP headers attached to Journey requests. */
+  customHeaders?: Object;
   /** Optional AM realm path. */
   realm?: string;
   /** Optional cookie/session namespace override. */

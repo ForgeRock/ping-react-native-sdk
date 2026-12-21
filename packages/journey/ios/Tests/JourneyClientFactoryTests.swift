@@ -8,6 +8,7 @@
 import XCTest
 import PingLogger
 import PingOidc
+import PingOrchestrate
 @testable import RNPingCore
 @testable import RNPingJourney
 
@@ -36,6 +37,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: "alpha",
       cookie: "iPlanetDirectoryPro",
       clientId: nil,
@@ -71,6 +73,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: "client-id",
@@ -107,6 +110,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: "client-id",
@@ -182,6 +186,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: "alpha",
       cookie: "iPlanetDirectoryPro",
       clientId: nil,
@@ -214,6 +219,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: "client-id",
@@ -278,6 +284,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: "alpha",
       cookie: "iPlanetDirectoryPro",
       clientId: nil,
@@ -314,6 +321,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: "alpha",
       cookie: "iPlanetDirectoryPro",
       oidc: nil,
@@ -325,10 +333,45 @@ final class JourneyClientFactoryTests: XCTestCase {
     XCTAssertNotNil(journey)
   }
 
+  func testBuildAppendsCustomHeaderModuleAlongsideJourneyDefault() async throws {
+    let payload = JourneyClientPayload(
+      serverUrl: "https://example.com/am",
+      timeout: nil,
+      customHeaders: ["x-test-user": "tester-1"],
+      realm: "alpha",
+      cookie: "iPlanetDirectoryPro",
+      oidc: nil,
+      sessionStorageId: nil,
+      loggerId: nil
+    )
+
+    let journey = try await JourneyClientFactory().build(payload)
+    let customHeaderModules = journey.config.modules.filter { $0.config is CustomHeaderConfig }
+    XCTAssertEqual(customHeaderModules.count, 2)
+  }
+
+  func testBuildKeepsOnlyJourneyDefaultCustomHeaderWithoutHeaders() async throws {
+    let payload = JourneyClientPayload(
+      serverUrl: "https://example.com/am",
+      timeout: nil,
+      customHeaders: [:],
+      realm: "alpha",
+      cookie: "iPlanetDirectoryPro",
+      oidc: nil,
+      sessionStorageId: nil,
+      loggerId: nil
+    )
+
+    let journey = try await JourneyClientFactory().build(payload)
+    let customHeaderModules = journey.config.modules.filter { $0.config is CustomHeaderConfig }
+    XCTAssertEqual(customHeaderModules.count, 1)
+  }
+
   func testBuildRejectsMissingOidcHandle() async {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: nil,
@@ -376,6 +419,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: nil,
@@ -410,7 +454,7 @@ final class JourneyClientFactoryTests: XCTestCase {
 
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
-      timeout: nil, realm: nil, cookie: nil, clientId: nil,
+      timeout: nil, customHeaders: [:], realm: nil, cookie: nil, clientId: nil,
       discoveryEndpoint: nil, redirectUri: nil, scopes: [],
       openId: nil, acrValues: nil, signOutRedirectUri: nil,
       state: nil, nonce: nil, uiLocales: nil, refreshThreshold: nil,
@@ -431,7 +475,7 @@ final class JourneyClientFactoryTests: XCTestCase {
 
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
-      timeout: nil, realm: nil, cookie: nil, clientId: nil,
+      timeout: nil, customHeaders: [:], realm: nil, cookie: nil, clientId: nil,
       discoveryEndpoint: nil, redirectUri: nil, scopes: [],
       openId: nil, acrValues: nil, signOutRedirectUri: nil,
       state: nil, nonce: nil, uiLocales: nil, refreshThreshold: nil,
@@ -449,6 +493,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: nil,
@@ -488,6 +533,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: "rn-client",
@@ -530,6 +576,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: nil,
@@ -561,6 +608,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: nil,
       cookie: nil,
       clientId: nil,
@@ -600,6 +648,7 @@ final class JourneyClientFactoryTests: XCTestCase {
     let payload = JourneyClientPayload(
       serverUrl: "https://example.com/am",
       timeout: nil,
+      customHeaders: [:],
       realm: "alpha",
       cookie: "iPlanetDirectoryPro",
       clientId: nil,

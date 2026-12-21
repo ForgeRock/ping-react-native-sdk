@@ -227,6 +227,137 @@ describe('Journey JS API', () => {
     );
   });
 
+  it('passes customHeaders to configureJourney when provided', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    const client = createJourneyClient({
+      serverUrl: 'https://example.com',
+      customHeaders: { 'x-test-user': 'tester-1' },
+    });
+
+    await client.init();
+
+    expect(native.configureJourney).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customHeaders: { 'x-test-user': 'tester-1' },
+      }),
+    );
+  });
+
+  it('snapshots customHeaders at creation so later mutations do not reach the bridge', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    const headers: Record<string, string> = { 'x-test-user': 'tester-1' };
+    const client = createJourneyClient({
+      serverUrl: 'https://example.com',
+      customHeaders: headers,
+    });
+
+    headers['bad name'] = 'v';
+
+    await client.init();
+
+    expect(native.configureJourney).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customHeaders: { 'x-test-user': 'tester-1' },
+      }),
+    );
+  });
+
+  it('allows a horizontal tab in a customHeaders value', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    const client = createJourneyClient({
+      serverUrl: 'https://example.com',
+      customHeaders: { 'x-a': 'one\ttwo' },
+    });
+
+    await client.init();
+
+    const payload = native.configureJourney.mock.calls[0][0];
+    expect(payload.customHeaders).toEqual({ 'x-a': 'one\ttwo' });
+  });
+
+  it.each([
+    ['non-object', 'x-a: b'],
+    ['array', ['x-a']],
+    ['null', null],
+    ['Map', new Map([['x-trace-id', 'abc']])],
+    ['Date', new Date()],
+    ['class instance', new (class Headers {})()],
+    ['invalid token name', { 'bad name': 'v' }],
+    ['empty name', { '': 'v' }],
+    ['non-string value', { 'x-a': 1 }],
+    ['CR/LF in value', { 'x-a': 'v\r\nInjected: 1' }],
+    ['control char in value', { 'x-a': 'v\u0000' }],
+    ['case-insensitive duplicate', { 'X-Test': 'a', 'x-test': 'b' }],
+    ['protected Accept-Language', { 'Accept-Language': 'fr' }],
+    ['protected Accept-API-Version', { 'accept-api-version': '1.0' }],
+    ['protected Content-Type', { 'Content-Type': 'text/plain' }],
+    ['protected X-Requested-With', { 'X-Requested-With': 'x' }],
+    ['protected X-Requested-Platform', { 'x-requested-platform': 'x' }],
+    ['default session cookie name', { iPlanetDirectoryPro: 'token' }],
+    ['default session cookie name, other case', { ipLANETdirectorypro: 'x' }],
+  ])('rejects invalid customHeaders: %s', async (_label, headers) => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    expect(() =>
+      createJourneyClient({
+        serverUrl: 'https://example.com',
+        customHeaders: headers as never,
+      }),
+    ).toThrow(/Invalid customHeaders/);
+    expect(native.configureJourney).not.toHaveBeenCalled();
+  });
+
+  it('rejects a customHeaders name equal to the configured session cookie name', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    expect(() =>
+      createJourneyClient({
+        serverUrl: 'https://example.com',
+        cookie: 'AppSessionCookie',
+        customHeaders: { appsessioncookie: 'token' },
+      }),
+    ).toThrow(/session cookie/);
+    expect(native.configureJourney).not.toHaveBeenCalled();
+  });
+
+  it('allows the default cookie name as a custom header when cookie is overridden', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    const client = createJourneyClient({
+      serverUrl: 'https://example.com',
+      cookie: 'AppSessionCookie',
+      customHeaders: { iPlanetDirectoryPro: 'value' },
+    });
+
+    await client.init();
+
+    const payload = native.configureJourney.mock.calls[0][0];
+    expect(payload.customHeaders).toEqual({ iPlanetDirectoryPro: 'value' });
+  });
+
+  it('omits customHeaders from configureJourney when not provided', async () => {
+    const native = createNativeMock();
+    const { createJourneyClient } = await loadModule(native);
+
+    const client = createJourneyClient({
+      serverUrl: 'https://example.com',
+    });
+
+    await client.init();
+
+    const payload = native.configureJourney.mock.calls[0][0];
+    expect(payload.customHeaders).toBeUndefined();
+  });
+
   it('passes advanced nested OIDC config to configureJourney', async () => {
     const native = createNativeMock();
     const { createJourneyClient } = await loadModule(native);

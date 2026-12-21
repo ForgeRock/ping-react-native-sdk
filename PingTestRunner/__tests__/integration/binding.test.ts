@@ -104,17 +104,22 @@ async function loadBinding(nativeMock: NativeBindingMock): Promise<{
       ),
     },
   }));
-  jest.doMock('../../../packages/binding/src/NativeRNPingBinding', () => ({
-    __esModule: true,
-    getNativeModule: jest.fn(() => nativeMock),
-    toNativeBindOptions: jest.fn((options: unknown) => options),
-    toNativeSignOptions: jest.fn((options: unknown) => options),
-    toNativeConfigOptions: jest.fn((config: unknown) => config),
-    fromNativeJourneyResult: jest.fn((result: unknown) => result),
-    fromNativeUserKeys: jest.fn((result: unknown) => result),
-    toNativeMigrationOptions: jest.fn((options: unknown) => options),
-    fromNativeMigrationResult: jest.fn((result: unknown) => result),
-  }));
+  jest.doMock('../../../packages/binding/src/NativeRNPingBinding', () => {
+    const actual = jest.requireActual(
+      '../../../packages/binding/src/NativeRNPingBinding',
+    ) as typeof import('../../../packages/binding/src/NativeRNPingBinding');
+    return {
+      __esModule: true,
+      getNativeModule: jest.fn(() => nativeMock),
+      toNativeBindOptions: jest.fn((options: unknown) => options),
+      toNativeSignOptions: jest.fn(actual.toNativeSignOptions),
+      toNativeConfigOptions: jest.fn((config: unknown) => config),
+      fromNativeJourneyResult: jest.fn((result: unknown) => result),
+      fromNativeUserKeys: jest.fn((result: unknown) => result),
+      toNativeMigrationOptions: jest.fn((options: unknown) => options),
+      fromNativeMigrationResult: jest.fn((result: unknown) => result),
+    };
+  });
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const mod = require('@ping-identity/rn-binding');
   return { mod, emittedHandlers, subscriptionRemovals };
@@ -324,6 +329,50 @@ describe('@ping-identity/rn-binding — integration', () => {
         code: 'BINDING_UI_UNAVAILABLE',
       });
     });
+
+    it('exposes clientError from a bind rejection', async () => {
+      const mock = makeMock({
+        bindForJourney: jest.fn(async () => {
+          throw {
+            error: 'BINDING_UNSUPPORTED_DEVICE',
+            message: 'Device not supported.',
+            type: 'binding_error',
+            userInfo: { clientError: 'Unsupported' },
+          };
+        }),
+      });
+      const { mod } = await loadBinding(mock);
+      const client = mod.createBindingClient();
+      await expect(
+        client.bindForJourney(makeJourney(), {}),
+      ).rejects.toMatchObject({
+        name: 'BindingError',
+        code: 'BINDING_UNSUPPORTED_DEVICE',
+        clientError: 'Unsupported',
+      });
+    });
+
+    it.each(['BINDING_UI_UNAVAILABLE', 'BINDING_CALLBACK_NOT_FOUND'])(
+      'leaves clientError undefined for the pre-native rejection %s',
+      async (code) => {
+        const mock = makeMock({
+          bindForJourney: jest.fn(async () => {
+            throw {
+              error: code,
+              message: 'Rejected before native binding.',
+              type: 'binding_error',
+            };
+          }),
+        });
+        const { mod } = await loadBinding(mock);
+        const client = mod.createBindingClient();
+        const err = await client
+          .bindForJourney(makeJourney(), {})
+          .catch((e: unknown) => e);
+        expect(err).toMatchObject({ name: 'BindingError', code });
+        expect(err.clientError).toBeUndefined();
+      },
+    );
   });
 
   // ─── signForJourney ──────────────────────────────────────────────────────────
@@ -362,6 +411,29 @@ describe('@ping-identity/rn-binding — integration', () => {
         expect.any(Object),
       );
     });
+
+    it.each(['sub', 'exp', 'iat', 'nbf', 'iss', 'challenge'])(
+      'rejects reserved claim %s before Journey or native resolution',
+      async (claimName) => {
+        const mock = makeMock();
+        const { mod } = await loadBinding(mock);
+        const client = mod.createBindingClient();
+        const journey = makeJourney();
+
+        const error = await client
+          .signForJourney(journey, { claims: { [claimName]: 'value' } })
+          .catch((cause: unknown) => cause);
+
+        expect(error).toBeInstanceOf(mod.BindingError);
+        expect(error).toMatchObject({
+          code: 'BINDING_INVALID_CONFIG',
+          type: 'argument_error',
+        });
+        expect(error.clientError).toBeUndefined();
+        expect(journey.getId).not.toHaveBeenCalled();
+        expect(mock.signForJourney).not.toHaveBeenCalled();
+      },
+    );
 
     it('forwards signingAlgorithm to native', async () => {
       const mock = makeMock();
@@ -450,6 +522,97 @@ describe('@ping-identity/rn-binding — integration', () => {
         code: 'BINDING_CANCELLED',
       });
     });
+
+    it('exposes clientError from an Android-shaped rejection', async () => {
+      const mock = makeMock({
+        signForJourney: jest.fn(async () => {
+          throw {
+            userInfo: {
+              error: 'BINDING_CANCELLED',
+              type: 'binding_error',
+              message: 'User cancelled.',
+              clientError: 'Abort',
+            },
+          };
+        }),
+      });
+      const { mod } = await loadBinding(mock);
+      const client = mod.createBindingClient();
+      await expect(
+        client.signForJourney(makeJourney(), {}),
+      ).rejects.toMatchObject({
+        name: 'BindingError',
+        code: 'BINDING_CANCELLED',
+        clientError: 'Abort',
+      });
+    });
+
+    it('exposes clientError from an iOS-shaped rejection', async () => {
+      const mock = makeMock({
+        signForJourney: jest.fn(async () => {
+          throw {
+            code: 'BINDING_AUTH_FAILED',
+            message: 'Authentication failed.',
+            userInfo: { clientError: 'Abort' },
+          };
+        }),
+      });
+      const { mod } = await loadBinding(mock);
+      const client = mod.createBindingClient();
+      await expect(
+        client.signForJourney(makeJourney(), {}),
+      ).rejects.toMatchObject({
+        name: 'BindingError',
+        code: 'BINDING_AUTH_FAILED',
+        clientError: 'Abort',
+      });
+    });
+
+    it.each([
+      ['Timeout', 'BINDING_SIGN_ERROR'],
+      ['ClientNotRegistered', 'BINDING_NOT_REGISTERED'],
+    ])(
+      'exposes clientError %s alongside code %s',
+      async (clientError, code) => {
+        const mock = makeMock({
+          signForJourney: jest.fn(async () => {
+            throw {
+              error: code,
+              message: 'Sign failed.',
+              type: 'binding_error',
+              userInfo: { clientError },
+            };
+          }),
+        });
+        const { mod } = await loadBinding(mock);
+        const client = mod.createBindingClient();
+        await expect(
+          client.signForJourney(makeJourney(), {}),
+        ).rejects.toMatchObject({ code, clientError });
+      },
+    );
+
+    it.each(['BINDING_UI_UNAVAILABLE', 'BINDING_CALLBACK_NOT_FOUND'])(
+      'leaves clientError undefined for the pre-native rejection %s',
+      async (code) => {
+        const mock = makeMock({
+          signForJourney: jest.fn(async () => {
+            throw {
+              error: code,
+              message: 'Rejected before native signing.',
+              type: 'binding_error',
+            };
+          }),
+        });
+        const { mod } = await loadBinding(mock);
+        const client = mod.createBindingClient();
+        const err = await client
+          .signForJourney(makeJourney(), {})
+          .catch((e: unknown) => e);
+        expect(err).toMatchObject({ name: 'BindingError', code });
+        expect(err.clientError).toBeUndefined();
+      },
+    );
   });
 
   // ─── client config forwarding ────────────────────────────────────────────────

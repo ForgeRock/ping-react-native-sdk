@@ -8,6 +8,7 @@ export { BindingError } from './binding.types';
 export type {
   BindingClient,
   BindingClientConfig,
+  BindingClientErrorName,
   BindingConfig,
   BindingErrorCode,
   BindingJourneyBindOptions,
