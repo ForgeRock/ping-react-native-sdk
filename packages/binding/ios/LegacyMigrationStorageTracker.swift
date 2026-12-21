@@ -81,6 +81,8 @@ extension RNPingBindingCommon {
   static func legacyMigrationDataExists(accessGroup: String?) throws -> Bool {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
+      // TODO-PARITY (SDKS-5820): Replace this copied private service identifier with the
+      // supported native migration inspection contract when it becomes available.
       kSecAttrService as String: "com.forgerock.ios.devicebinding.keychainservice",
       kSecMatchLimit as String: kSecMatchLimitOne,
       kSecReturnData as String: false,
