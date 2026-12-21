@@ -67,7 +67,7 @@ jobs:
 
   release-beta:
     needs: authorize
-    if: ${{ always() && (needs.authorize.result == 'success' || (inputs.dry_run && needs.authorize.result == 'skipped')) }}
+    if: ${{ !cancelled() && (needs.authorize.result == 'success' || (inputs.dry_run && needs.authorize.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
