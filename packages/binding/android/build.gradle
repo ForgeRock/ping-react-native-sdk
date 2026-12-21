@@ -51,6 +51,14 @@ android {
     buildConfig true
   }
 
+  packaging {
+    resources {
+      excludes += "/META-INF/{AL2.0,LGPL2.1}"
+      excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+      excludes += "/META-INF/LICENSE.md"
+    }
+  }
+
   buildTypes {
     release {
       minifyEnabled false
@@ -86,6 +94,12 @@ dependencies {
   implementation("com.pingidentity.sdks:journey:2.2.0")
   implementation("com.pingidentity.sdks:binding:2.2.0")
   implementation("com.pingidentity.sdks:binding-ui:2.2.0")
+  // Supplies the native migration steps. This package's startup provider owns
+  // their lifecycle so bridge operations can await completion without blocking the UI.
+  implementation("com.pingidentity.sdks:binding-migration:2.2.0")
+  // Migration framework (Migration/MigrationProgress) — runtime-scope transitive
+  // of binding-migration, needed at compile time for progress collection.
+  implementation("com.pingidentity.sdks:migration:2.2.0")
   implementation("androidx.biometric:biometric-ktx:1.4.0-alpha02")
   // Required by Application PIN authenticator (X.509 / PKIX support).
   implementation("org.bouncycastle:bcpkix-jdk18on:1.85")

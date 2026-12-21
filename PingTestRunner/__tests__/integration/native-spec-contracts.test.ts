@@ -53,6 +53,7 @@ type _BindingMockedMethods = Pick<
   | 'getAllKeys'
   | 'deleteKey'
   | 'deleteAllKeys'
+  | 'migrateLegacyKeys'
 >;
 
 // ─── rn-browser ─────────────────────────────────────────────────────────────

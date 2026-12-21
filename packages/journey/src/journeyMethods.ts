@@ -51,7 +51,7 @@ export async function startJourney(
     const node = await NativeRNPingJourney.start(
       journeyId,
       journeyName,
-      options,
+      options ?? {},
     );
     return node as unknown as JourneyNode;
   } catch (error) {
@@ -79,7 +79,7 @@ export async function startBackchannelJourney(
     const node = await NativeRNPingJourney.startBackchannel(
       journeyId,
       backchannelUri,
-      options,
+      options ?? {},
     );
     return node as unknown as JourneyNode;
   } catch (error) {

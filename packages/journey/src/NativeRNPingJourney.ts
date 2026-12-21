@@ -170,7 +170,7 @@ export interface Spec extends TurboModule {
   start(
     journeyId: string,
     journeyName: string,
-    options?: JourneyOptions,
+    options?: Object,
   ): Promise<NativeJourneyNode>;
 
   /**
@@ -188,7 +188,7 @@ export interface Spec extends TurboModule {
   startBackchannel(
     journeyId: string,
     backchannelUri: string,
-    options?: JourneyOptions,
+    options?: Object,
   ): Promise<NativeJourneyNode>;
 
   /**

@@ -15,7 +15,8 @@
     "lib",
     "android",
     "ios",
-    "*.podspec"
+    "*.podspec",
+    "MIGRATION.md"
   ],
   "scripts": {
     "codegen": "yarn @react-native/codegen --config ./codegenConfig.json",

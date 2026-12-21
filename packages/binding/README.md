@@ -12,6 +12,7 @@ This package provides native-backed device binding and signing-verifier capabili
 - [Custom UI collectors](#custom-ui-collectors)
 - [User key storage](#user-key-storage)
 - [Managing stored keys](#managing-stored-keys)
+- [Legacy ForgeRock key migration](#legacy-forgerock-key-migration)
 - [Advanced configuration example](#advanced-configuration-example)
 - [API reference](#api-reference)
 - [Errors](#errors)
@@ -237,6 +238,45 @@ try {
   }
 }
 ```
+
+## Legacy ForgeRock key migration
+
+Migrating an app from the legacy ForgeRock SDKs (`FRDeviceBinding`) to this
+package can preserve existing device bindings with no user re-bind.
+
+- **Android**: ships `com.pingidentity.sdks:binding-migration`, whose
+  migration runs automatically at app startup, and bridge operations wait for
+  it to finish — no app-developer code required.
+- **iOS**: call the module-level `migrateLegacyKeys(options?)` before any
+  Journey activity. Pass `accessGroup` when the legacy app restricted its
+  keychain items to a keychain-sharing access group — the native auto-migrate
+  path runs without one and would otherwise miss (and mark attempted) those
+  items.
+
+iOS:
+
+```ts
+import { migrateLegacyKeys } from '@ping-identity/rn-binding';
+
+const result = await migrateLegacyKeys({
+  accessGroup: '<TEAM_ID>.com.myapp.shared',
+});
+// { type: 'migrated' } | { type: 'not-needed' }
+```
+
+Android:
+
+```ts
+import { migrateLegacyKeys } from '@ping-identity/rn-binding';
+
+const result = await migrateLegacyKeys({
+  onProgress: (event) => console.log(event.status),
+});
+// { type: 'migrated' } | { type: 'not-needed' }
+```
+
+See the [migration guide](./MIGRATION.md) for safe upgrade steps, access-group
+configuration, re-bind hazards, staged rollout, and validation.
 
 ## Advanced configuration example
 

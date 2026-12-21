@@ -11,6 +11,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.pingidentity.device.binding.Prompt
 import com.pingidentity.device.binding.UserKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -53,6 +54,16 @@ internal fun addUserKeyRequestForTest(requestId: String): CompletableDeferred<St
   val deferred = CompletableDeferred<String?>()
   pendingUserKeyRequests[requestId] = deferred
   return deferred
+}
+
+/**
+ * Cancels and clears all tracked user-input requests during React instance invalidation.
+ *
+ * @return Unit after both input registries are cancelled and emptied.
+ */
+internal fun invalidatePendingBindingRequests() {
+  cancelPendingRequests(pendingPinRequests)
+  cancelPendingRequests(pendingUserKeyRequests)
 }
 
 /**
@@ -108,20 +119,21 @@ internal suspend fun bridgePinCollector(
   val deferred = CompletableDeferred<CharArray?>()
   pendingPinRequests[requestId] = deferred
 
-  val params = Arguments.createMap().apply {
-    putString("requestId", requestId)
-    putString("title", prompt.title)
-    putString("subtitle", prompt.subtitle)
-    putString("description", prompt.description)
-  }
-  emitter.emit(PIN_REQUIRED_EVENT, params)
-
-  val result = withTimeoutOrNull(PIN_TIMEOUT_MS) { deferred.await() }
-    ?: run {
-      pendingPinRequests.remove(requestId)
-      throw RuntimeException("PIN collection timed out")
+  try {
+    val params = Arguments.createMap().apply {
+      putString("requestId", requestId)
+      putString("title", prompt.title)
+      putString("subtitle", prompt.subtitle)
+      putString("description", prompt.description)
     }
-  return result ?: throw RuntimeException("PIN collection cancelled")
+    emitter.emit(PIN_REQUIRED_EVENT, params)
+
+    val result = withTimeoutOrNull(PIN_TIMEOUT_MS) { deferred.await() }
+      ?: throw RuntimeException("PIN collection timed out")
+    return result ?: throw RuntimeException("PIN collection cancelled")
+  } finally {
+    pendingPinRequests.remove(requestId)
+  }
 }
 
 /**
@@ -168,4 +180,11 @@ internal suspend fun bridgeUserKeySelector(
     }
   return keys.firstOrNull { it.id == selectedId }
     ?: throw RuntimeException("User key selection cancelled")
+}
+
+private fun <T> cancelPendingRequests(
+  requests: ConcurrentHashMap<String, CompletableDeferred<T>>,
+) {
+  requests.values.forEach { it.cancel(CancellationException("React instance invalidated")) }
+  requests.clear()
 }

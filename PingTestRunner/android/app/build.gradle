@@ -104,6 +104,12 @@ dependencies {
     implementation("com.facebook.react:react-android")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    // Legacy encrypted preferences used by the migration test seeder. The RN
+    // binding package already ships these transitively to apps.
+    implementation("com.pingidentity.sdks:binding-migration:2.2.0")
+    // Direct binding artifact lets the test seeder confirm migration reached
+    // the new SDK's UserKeysStorage before signing at the migrated alias.
+    implementation("com.pingidentity.sdks:binding:2.2.0")
     androidTestImplementation project(':detox')
 
     if (hermesEnabled.toBoolean()) {

@@ -6,18 +6,24 @@
  */
 import {
   fromNativeJourneyResult,
+  fromNativeMigrationResult,
   fromNativeUserKeys,
   getNativeModule,
   toNativeBindOptions,
   toNativeConfigOptions,
+  toNativeMigrationOptions,
   toNativeSignOptions,
 } from './NativeRNPingBinding';
 import { DeviceEventEmitter } from 'react-native';
+import type { EmitterSubscription } from 'react-native';
 import type { LoggerInstance } from '@ping-identity/rn-types';
 import type {
   BindingClient,
   BindingClientConfig,
   BindingConfig,
+  BindingMigrationOptions,
+  BindingMigrationProgressEvent,
+  BindingMigrationResult,
   BindingPrompt,
   UserKeyOption,
   BindingJourneyBindOptions,
@@ -41,6 +47,16 @@ type UserKeyRequiredEvent = {
 
 const PIN_REQUIRED_EVENT = 'RNPingBinding_PinRequired';
 const USER_KEY_REQUIRED_EVENT = 'RNPingBinding_UserKeyRequired';
+const MIGRATION_PROGRESS_EVENT = 'RNPingBinding_MigrationProgress';
+
+let _migrationCallCounter = 0;
+
+function nextMigrationCallId(): string {
+  _migrationCallCounter += 1;
+  return `migration-${_migrationCallCounter}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+}
 
 // TODO: Move collectors inside the client instance and route events by requestId so
 // multiple concurrent clients with different ui callbacks are each handled correctly.
@@ -297,6 +313,70 @@ export async function deleteAllKeys(): Promise<void> {
   }
 }
 
+/**
+ * Migrates legacy ForgeRock device binding keys into the new SDK storage.
+ *
+ * @param options - Optional migration options.
+ * @returns A promise resolving to a {@link BindingMigrationResult}.
+ * @throws BindingError when the native module is unavailable or migration fails.
+ *
+ * @remarks
+ * Call this before creating any Journey client or running bind/sign on iOS.
+ * The native iOS SDK auto-migrates (without an access group) at first Journey
+ * creation, bind, or sign, and its run-once marker would then skip a later
+ * migration that specifies `accessGroup`.
+ *
+ * On Android, migration also runs automatically at app startup with no
+ * app-developer code; this explicit call is idempotent and is useful for
+ * surfacing progress or a migration outcome to the user.
+ *
+ * Only Android emits progress events to `onProgress`; iOS emits none because
+ * its native migration has no progress primitive.
+ * `message` on a `migrated` result is Android-only.
+ */
+export async function migrateLegacyKeys(
+  options: BindingMigrationOptions = {},
+): Promise<BindingMigrationResult> {
+  const logger = options.logger ?? noopLogger;
+  const callId = nextMigrationCallId();
+  const resolvedConfig: BindingClientConfig = {
+    loggerId: logger.nativeHandle?.id?.trim() || undefined,
+    userKeyStorageId: options.userKeyStorage?.id,
+  };
+
+  logger.debug('Binding migrateLegacyKeys requested');
+
+  let subscription: EmitterSubscription | null = null;
+  if (options.onProgress) {
+    const onProgress = options.onProgress;
+    subscription = DeviceEventEmitter.addListener(
+      MIGRATION_PROGRESS_EVENT,
+      (event: BindingMigrationProgressEvent) => {
+        if (event?.callId !== callId) return;
+        onProgress(event);
+      },
+    );
+  }
+
+  try {
+    const result = await getNativeModule().migrateLegacyKeys(
+      toNativeMigrationOptions({
+        callId,
+        accessGroup: options.accessGroup,
+        cleanupLegacyData: options.cleanupLegacyData,
+      }),
+      toNativeConfigOptions(resolvedConfig),
+    );
+    logger.info('Binding migrateLegacyKeys succeeded');
+    return fromNativeMigrationResult(result);
+  } catch (error) {
+    logger.error('Binding migrateLegacyKeys failed');
+    throw BindingError.from(error);
+  } finally {
+    subscription?.remove();
+  }
+}
+
 export { BindingError } from './types';
 export type {
   BindingAppPinConfig,
@@ -314,8 +394,12 @@ export type {
   BindingJourneyResult,
   BindingJourneySignOptions,
   BindingJwtConfig,
+  BindingMigrationOptions,
+  BindingMigrationProgressEvent,
+  BindingMigrationResult,
   BindingPrompt,
   BindingUiConfig,
   UserKeyOption,
+  UserKeyStorage,
   JourneyInstance,
 } from './types';

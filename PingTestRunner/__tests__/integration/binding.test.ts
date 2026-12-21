@@ -31,6 +31,7 @@ type NativeBindingMock = {
   getAllKeys: jest.Mock;
   deleteKey: jest.Mock;
   deleteAllKeys: jest.Mock;
+  migrateLegacyKeys: jest.Mock;
 };
 
 type JourneyMock = {
@@ -65,6 +66,7 @@ function makeMock(
     ]),
     deleteKey: jest.fn(async () => null),
     deleteAllKeys: jest.fn(async () => null),
+    migrateLegacyKeys: jest.fn(async () => ({ type: 'not-needed' })),
     ...overrides,
   };
 }
@@ -76,9 +78,11 @@ function makeJourney(id = 'journey-abc'): JourneyMock {
 async function loadBinding(nativeMock: NativeBindingMock): Promise<{
   mod: ReturnType<typeof require>;
   emittedHandlers: EventHandlers;
+  subscriptionRemovals: Array<jest.Mock>;
 }> {
   jest.resetModules();
   const emittedHandlers: EventHandlers = {};
+  const subscriptionRemovals: Array<jest.Mock> = [];
   jest.doMock('react-native', () => ({
     Platform: {
       OS: 'ios',
@@ -93,7 +97,9 @@ async function loadBinding(nativeMock: NativeBindingMock): Promise<{
       addListener: jest.fn(
         (eventName: string, handler: (...args: unknown[]) => void) => {
           emittedHandlers[eventName] = handler;
-          return { remove: jest.fn() };
+          const remove = jest.fn();
+          subscriptionRemovals.push(remove);
+          return { remove };
         },
       ),
     },
@@ -110,11 +116,13 @@ async function loadBinding(nativeMock: NativeBindingMock): Promise<{
       toNativeConfigOptions: jest.fn((config: unknown) => config),
       fromNativeJourneyResult: jest.fn((result: unknown) => result),
       fromNativeUserKeys: jest.fn((result: unknown) => result),
+      toNativeMigrationOptions: jest.fn((options: unknown) => options),
+      fromNativeMigrationResult: jest.fn((result: unknown) => result),
     };
   });
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const mod = require('@ping-identity/rn-binding');
-  return { mod, emittedHandlers };
+  return { mod, emittedHandlers, subscriptionRemovals };
 }
 
 describe('@ping-identity/rn-binding — integration', () => {
@@ -1022,6 +1030,103 @@ describe('@ping-identity/rn-binding — integration', () => {
       await expect(mod.deleteAllKeys()).rejects.toMatchObject({
         code: 'BINDING_ERROR',
         message: 'Delete all failed.',
+      });
+    });
+  });
+
+  // ─── migrateLegacyKeys ──────────────────────────────────────────────────────
+
+  describe('migrateLegacyKeys()', () => {
+    it('is exported from the package', async () => {
+      const { mod } = await loadBinding(makeMock());
+      expect(typeof mod.migrateLegacyKeys).toBe('function');
+    });
+
+    it('forwards callId, accessGroup and cleanupLegacyData to native', async () => {
+      const mock = makeMock();
+      const { mod } = await loadBinding(mock);
+
+      await mod.migrateLegacyKeys({
+        accessGroup: 'TEAMID.com.myapp.shared',
+        cleanupLegacyData: false,
+      });
+
+      expect(mock.migrateLegacyKeys).toHaveBeenCalledWith(
+        expect.objectContaining({
+          callId: expect.any(String),
+          accessGroup: 'TEAMID.com.myapp.shared',
+          cleanupLegacyData: false,
+        }),
+        expect.objectContaining({
+          loggerId: undefined,
+          userKeyStorageId: undefined,
+        }),
+      );
+    });
+
+    it('resolves with the native migration result', async () => {
+      const mock = makeMock({
+        migrateLegacyKeys: jest.fn(async () => ({
+          type: 'migrated',
+          message: 'Migration completed successfully',
+        })),
+      });
+      const { mod } = await loadBinding(mock);
+
+      await expect(mod.migrateLegacyKeys()).resolves.toEqual({
+        type: 'migrated',
+        message: 'Migration completed successfully',
+      });
+    });
+
+    it('delivers callId-filtered progress events and removes the subscription', async () => {
+      let resolveNative!: (value: unknown) => void;
+      const mock = makeMock({
+        migrateLegacyKeys: jest.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveNative = resolve;
+            }),
+        ),
+      });
+      const { mod, emittedHandlers, subscriptionRemovals } =
+        await loadBinding(mock);
+
+      const onProgress = jest.fn();
+      const promise = mod.migrateLegacyKeys({ onProgress });
+
+      const callId = mock.migrateLegacyKeys.mock.calls[0][0].callId;
+      const handler = emittedHandlers.RNPingBinding_MigrationProgress;
+      expect(handler).toBeDefined();
+      handler!({ callId: 'other', status: 'started' });
+      expect(onProgress).not.toHaveBeenCalled();
+      handler!({
+        callId,
+        status: 'in-progress',
+        currentStep: 1,
+        totalSteps: 3,
+      });
+      expect(onProgress).toHaveBeenCalledTimes(1);
+
+      resolveNative({ type: 'migrated' });
+      await expect(promise).resolves.toEqual({ type: 'migrated' });
+      expect(subscriptionRemovals).toHaveLength(1);
+    });
+
+    it('propagates native rejection', async () => {
+      const mock = makeMock({
+        migrateLegacyKeys: jest.fn(async () => {
+          throw {
+            error: 'BINDING_MIGRATION_ERROR',
+            message: 'Migration failed at step 2.',
+            type: 'binding_error',
+          };
+        }),
+      });
+      const { mod } = await loadBinding(mock);
+      await expect(mod.migrateLegacyKeys()).rejects.toMatchObject({
+        code: 'BINDING_MIGRATION_ERROR',
+        message: 'Migration failed at step 2.',
       });
     });
   });

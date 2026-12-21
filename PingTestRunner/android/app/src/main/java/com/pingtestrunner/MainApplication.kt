@@ -24,7 +24,9 @@ class MainApplication : Application(), ReactApplication {
         object : DefaultReactNativeHost(this) {
             override fun getPackages(): List<ReactPackage> =
                 PackageList(this).packages.apply {
-                    // Add any manually linked packages here if needed
+                    // Test-only module: seeds legacy ForgeRock binding storage
+                    // for the legacy migration E2E round-trip.
+                    add(LegacyBindingSeederPackage())
                 }
 
             override fun getJSMainModuleName(): String = "index"

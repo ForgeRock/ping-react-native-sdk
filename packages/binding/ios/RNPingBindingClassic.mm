@@ -149,4 +149,12 @@ RCT_EXPORT_METHOD(deleteAllKeys:(RCTPromiseResolveBlock)resolve
   [RNPingBindingImpl deleteAllKeys:resolve rejecter:reject];
 }
 
+RCT_EXPORT_METHOD(migrateLegacyKeys:(NSDictionary *)options
+                            config:(NSDictionary *)config
+                           resolve:(RCTPromiseResolveBlock)resolve
+                          rejecter:(RCTPromiseRejectBlock)reject)
+{
+  [RNPingBindingImpl migrateLegacyKeys:options config:config resolve:resolve rejecter:reject];
+}
+
 @end
