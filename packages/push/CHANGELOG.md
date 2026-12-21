@@ -1,5 +1,62 @@
 # @ping-identity/rn-push
 
+## 1.2.0
+
+### Minor Changes
+
+- - #### Added
+    - New `@ping-identity/rn-recaptcha` module for reCAPTCHA Enterprise verification in Journey flows, via `createRecaptchaClient().verifyForJourney`, plus `JourneyReCaptchaEnterpriseField` with an informational `siteKey` in `@ping-identity/rn-journey`
+    - PingOne Protect Journey callbacks in `@ping-identity/rn-protect`: `startProtectForJourney`, `initializeProtectForJourney` and `collectProtectForJourney`
+    - Journey transactional backchannel authentication through `client.startBackchannel(redirectUri, options?)` and the `useJourney` `startBackchannel` action
+    - `customHeaders` option on `createJourneyClient` for static custom HTTP headers on Journey start and continue requests, on both platforms
+    - Device binding migration from the legacy ForgeRock SDKs via `migrateLegacyKeys(options?)` in `@ping-identity/rn-binding`: Android migrates existing keys automatically at app startup, with an explicit call available for progress or outcome reporting. On iOS, call `migrateLegacyKeys` before creating a Journey client or binding or signing, and pass the legacy keychain access group when required. Existing registrations keep working with no user re-bind
+    - `BindingError.clientError` on failed device bind and sign ceremonies in `@ping-identity/rn-binding`, with guidance on submitting it to the server
+    - `PingError.clientErrorFrom` in `@ping-identity/rn-types`, which shares native `userInfo.clientError` extraction across binding and FIDO errors
+    - DaVinci FIDO2 client-side error handling through `FidoError.clientError` on ceremony rejections
+    - FIDO ceremony customization options for `register`, `authenticate` and the Journey and DaVinci methods, including `preferImmediatelyAvailableCredentials` (iOS authentication and Android registration), Android `credentialManager` and `playServices` overrides, and a per-call `android.useFido2ApiClient`
+    - DaVinci `IMAGE` display-only collector
+    - DaVinci `METADATA` collector for SDK Integrator connector pause/resume with non-array JSON object results, the `buildMetadataResult` and `buildMetadataError` helpers, `METADATA_RESULT_REQUIRED` and `METADATA_RESULT_MALFORMED` submit blocks, and `hasMetadata` in `computeFormMeta`
+    - Native-only custom `IdpHandler` registry in `@ping-identity/rn-external-idp` for social providers beyond `apple`, `siwa`, `google` and `facebook`
+    - Opt-in `includeModelName` option in `@ping-identity/rn-device-profile` that populates iOS `platform.modelName` when a readable model name is available
+  - #### Changed
+    - Native Ping SDK dependencies updated from 2.1.0 to 2.2.0 on Android and iOS
+    - Incompatibility: `android.useFido2Client` in `@ping-identity/rn-fido` is renamed `android.useFido2ApiClient`. It now applies to `authenticate`, `authenticateForJourney` and `authenticateForDaVinci`; registration is unaffected. The client-level flag remains supported but is deprecated, as is the `FidoClientConfig` type
+    - The Android external-idp dependency in `@ping-identity/rn-external-idp` moves from `implementation` to `api` scope
+    - Android apps using `@ping-identity/rn-binding` must exclude `/META-INF/LICENSE.md` in `packaging.resources`, because `bcpkix` 1.85 bundles duplicate license files. This removes Bouncy Castle’s license notices from the APK, so apps that must ship third-party notices should include them separately, such as in app assets or through a license-report plugin.
+    - Documented the Android build requirements: JDK 21, Kotlin 2.2 or later, JVM 21 target, and `react.internal.disableJavaVersionAlignment=true` where the React Native Gradle plugin would otherwise force JVM 17
+    - Documented that Android browser redirect flows require the `appRedirectUriScheme` manifest placeholder for both debug and release builds to avoid manifest merge failures
+  - #### Fixed
+    - `saveCredential` in `@ping-identity/rn-oath` no longer fails on every call on Android with native SDK 2.2
+    - `openId`-only OIDC configs now work on both platforms in `@ping-identity/rn-oidc` and `@ping-identity/rn-journey`
+    - A dismissed browser on iOS now resolves with `{ type: 'cancel' }` instead of rejecting in `@ping-identity/rn-oidc`
+    - The iOS classic-bridge build of `@ping-identity/rn-oidc` now includes the event emitter gate, so old-architecture apps link
+    - iOS Journey and DaVinci errors that wrap `OidcError.unknown` now include the cause's description in the message instead of emitting a non-serializable `code`
+    - Android Journey `ErrorNode` payloads now include the HTTP status, matching iOS
+    - Android DaVinci `QR_CODE` payloads now emit the native `key` and `raw` values and no longer special-case `QR_CODE` in `unsupportedFields`; iOS QR content preserves the complete data URI
+    - Android DaVinci `ErrorNode` payloads now include the HTTP status, matching iOS
+    - iOS DaVinci FIDO2 collector payloads now emit `trigger`, matching Android
+    - Journey `buildNextInput` no longer overwrites PingOne Protect hidden risk-signal fields with stale defaults
+    - Android binding now clears a previously recorded `clientError` before each bind or sign attempt, so an earlier failure does not leak into a later ceremony
+    - `signForJourney` now rejects reserved JWT custom claim names before native signing with `BINDING_INVALID_CONFIG` and no `clientError`
+    - Android device signing now rejects blank JWS results and callback-recorded signing failures instead of resolving successfully
+    - iOS Journey `start` and `startBackchannel` calls now work when `options` is omitted
+  - #### Known issues
+    - DaVinci passkey registration on iOS with PingFido 2.2.0 uses an incorrect user ID, causing subsequent PingOne passkey sign-in to fail with `ASSERTION.CHECK_FAILED`
+
+### Patch Changes
+
+- [#89](https://github.com/ForgeRock/ping-react-native-sdk/pull/89) [`2ab858f`](https://github.com/ForgeRock/ping-react-native-sdk/commit/2ab858f660b319b5f686ade425be875f88ef1a8f) Thanks [@tsdamas](https://github.com/tsdamas)! - docs: document Android JVM 21 and Kotlin 2.2 build requirements
+
+  Adds an "Android build requirements" section to the repository README and a
+  short note to each native package README covering JDK 21, Kotlin 2.2 or later,
+  the JVM 21 target, and the React Native Gradle plugin settings needed while it
+  aligns Android modules to JVM 17. The `rn-fido` README also notes that DaVinci
+  passkey registration on iOS is affected by an unreleased PingFido user ID fix.
+
+- Updated dependencies [[`b08c28c`](https://github.com/ForgeRock/ping-react-native-sdk/commit/b08c28c0c3704b390b21a04f9f772340d137ea72), [`2ab858f`](https://github.com/ForgeRock/ping-react-native-sdk/commit/2ab858f660b319b5f686ade425be875f88ef1a8f), [`b08c28c`](https://github.com/ForgeRock/ping-react-native-sdk/commit/b08c28c0c3704b390b21a04f9f772340d137ea72)]:
+  - @ping-identity/rn-core@1.2.0
+  - @ping-identity/rn-types@1.2.0
+
 ## 1.1.0
 
 ### Minor Changes
